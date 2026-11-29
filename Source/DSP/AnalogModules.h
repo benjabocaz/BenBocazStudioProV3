@@ -243,7 +243,7 @@ private:
 };
 
 //==============================================================================
-// Etapa de Preamp Analógico de Alta Gama (Gain Staging Calibrado y Suave)
+// Etapa de Preamp Analógico 10/10 (Color de Transformador en Reposo + Histéresis)
 //==============================================================================
 class AnalogPreampStage
 {
@@ -255,7 +255,8 @@ public:
         lowCoeff    = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 115.0f   / fs);
         midCoeff    = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 1750.0f  / fs);
         highCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 12500.0f / fs);
-        fluxCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 85.0f    / fs);
+        fluxCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 80.0f    / fs);
+        hystCoeff   = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 320.0f   / fs);
         sagAtkCoeff = 1.0f - std::exp (-1.0f / (0.0025f * fs));
         sagRelCoeff = 1.0f - std::exp (-1.0f / (0.0450f * fs));
         reset();
@@ -267,6 +268,7 @@ public:
         midState.fill (0.0f);
         highState.fill (0.0f);
         fluxState.fill (0.0f);
+        hystState.fill (0.0f);
         prevSample.fill (0.0f);
         sagEnv.fill (0.0f);
         dcIn.fill (0.0f);
@@ -276,7 +278,9 @@ public:
     inline float processSample (int ch, float x, int circuit, float drive, bool speakerBreakup) noexcept
     {
         const auto c = static_cast<size_t> (ch & 1);
-        const float d = std::clamp (drive, 0.0f, 1.0f);
+        // Color sutil de transformador incluso en reposo (drive = 0) para Neve/Pultec/API
+        const float restFloor = (circuit < 3) ? 0.06f : 0.0f;
+        const float d = std::max (std::clamp (drive, 0.0f, 1.0f), restFloor);
 
         lowState[c]  += lowCoeff  * (x - lowState[c]);
         midState[c]  += midCoeff  * (x - midState[c]);
@@ -290,8 +294,12 @@ public:
         const float sCoeff = (absX > sagEnv[c]) ? sagAtkCoeff : sagRelCoeff;
         sagEnv[c] += sCoeff * (absX - sagEnv[c]);
 
+        // Histéresis magnética suave en núcleo de transformador
         fluxState[c] += fluxCoeff * (x - fluxState[c]);
-        const float coreFlux = std::tanh (fluxState[c] * (1.0f + d * 1.65f)) / (1.0f + d * 1.15f);
+        const float magDrive = fluxState[c] * (1.0f + d * 1.55f);
+        const float satFlux  = std::tanh (magDrive) / (1.0f + d * 1.15f);
+        hystState[c] += hystCoeff * (satFlux - hystState[c]);
+        const float coreFlux = 0.65f * satFlux + 0.35f * hystState[c];
         const float hystDiff = (x - fluxState[c]);
 
         const float dx = x - prevSample[c];
@@ -301,45 +309,45 @@ public:
 
         if (circuit == 0) // NEVE CLASS-A
         {
-            const float pre = 1.0f + d * 1.55f;
-            const float xFed = (x + lows * (0.20f * d) + coreFlux * (0.18f * d) + hystDiff * (0.06f * d)) * pre;
-            const float bias = 0.075f * d + 0.04f * d * sagEnv[c];
+            const float pre = 1.0f + d * 1.48f;
+            const float xFed = (x + lows * (0.18f * d) + coreFlux * (0.20f * d) + hystDiff * (0.05f * d)) * pre;
+            const float bias = 0.068f * d + 0.038f * d * sagEnv[c];
             const float shaped = std::tanh (xFed + bias) - std::tanh (bias);
-            const float ironLoss = shaped - highs * (0.08f * d);
-            y = ironLoss / (1.0f + d * 1.48f);
+            const float ironLoss = shaped - highs * (0.07f * d);
+            y = ironLoss / (1.0f + d * 1.44f);
         }
         else if (circuit == 1) // PULTEC 12AX7
         {
-            const float sag = 1.0f / (1.0f + sagEnv[c] * 0.35f * d);
-            const float pre = (1.0f + d * 1.45f) * sag;
-            const float cathodeShift = 0.085f * d * sagEnv[c];
-            const float xIn = (x + coreFlux * (0.12f * d)) * pre - cathodeShift;
+            const float sag = 1.0f / (1.0f + sagEnv[c] * 0.32f * d);
+            const float pre = (1.0f + d * 1.40f) * sag;
+            const float cathodeShift = 0.075f * d * sagEnv[c];
+            const float xIn = (x + coreFlux * (0.14f * d)) * pre - cathodeShift;
 
             float shaped = 0.0f;
             if (xIn >= 0.0f)
-                shaped = std::tanh (xIn * 1.12f) / 1.12f;
+                shaped = std::tanh (xIn * 1.10f) / 1.10f;
             else
                 shaped = (2.0f / juce::MathConstants<float>::pi) * std::atan (xIn * 0.92f) * 1.08f;
 
-            y = (shaped + cathodeShift * 0.30f + highs * (0.06f * d)) / (1.0f + d * 1.32f);
+            y = (shaped + cathodeShift * 0.28f + highs * (0.05f * d)) / (1.0f + d * 1.30f);
         }
         else if (circuit == 2) // API 2520
         {
-            const float pre = 1.0f + d * 1.65f;
-            const float maxSlew = juce::jmap (d, 0.0f, 1.0f, 1.10f, 0.38f);
+            const float pre = 1.0f + d * 1.55f;
+            const float maxSlew = juce::jmap (d, 0.0f, 1.0f, 1.15f, 0.40f);
             const float slewLim = std::tanh (dx / maxSlew) * maxSlew;
             const float xSlew = (x - dx) + slewLim;
 
-            const float xFed = (xSlew - lows * (0.06f * d) + mids * (0.24f * d) + coreFlux * (0.14f * d)) * pre;
-            const float shaped = xFed / std::sqrt (1.0f + 0.65f * xFed * xFed);
-            y = (shaped + lows * (0.08f * d)) / (1.0f + d * 1.52f);
+            const float xFed = (xSlew - lows * (0.05f * d) + mids * (0.22f * d) + coreFlux * (0.15f * d)) * pre;
+            const float shaped = xFed / std::sqrt (1.0f + 0.60f * xFed * xFed);
+            y = (shaped + lows * (0.07f * d)) / (1.0f + d * 1.46f);
         }
         else // SSL CLEAN
         {
-            const float pre = 1.0f + d * 0.85f;
-            const float xIn = (x + hystDiff * (0.04f * d)) * pre;
-            const float shaped = 0.55f * std::tanh (xIn) + 0.45f * (xIn / std::sqrt (1.0f + 0.30f * xIn * xIn));
-            y = (shaped + highs * (0.05f * d)) / (1.0f + d * 0.80f);
+            const float pre = 1.0f + d * 0.80f;
+            const float xIn = (x + hystDiff * (0.03f * d)) * pre;
+            const float shaped = 0.55f * std::tanh (xIn) + 0.45f * (xIn / std::sqrt (1.0f + 0.28f * xIn * xIn));
+            y = (shaped + highs * (0.04f * d)) / (1.0f + d * 0.76f);
         }
 
         if (speakerBreakup)
@@ -357,9 +365,9 @@ public:
 
 private:
     double sr = 176400.0;
-    float lowCoeff = 0.004f, midCoeff = 0.06f, highCoeff = 0.35f, fluxCoeff = 0.003f;
+    float lowCoeff = 0.004f, midCoeff = 0.06f, highCoeff = 0.35f, fluxCoeff = 0.003f, hystCoeff = 0.01f;
     float sagAtkCoeff = 0.002f, sagRelCoeff = 0.00012f;
-    std::array<float, 2> lowState {}, midState {}, highState {}, fluxState {}, prevSample {};
+    std::array<float, 2> lowState {}, midState {}, highState {}, fluxState {}, hystState {}, prevSample {};
     std::array<float, 2> sagEnv {}, dcIn {}, dcOut {};
 };
 
@@ -724,7 +732,7 @@ private:
 };
 
 //==============================================================================
-// EQ de Consola Analógica TPT-SVF (Mayor Headroom y Saturación Sutil)
+// EQ de Consola Analógica TPT-SVF 10/10 (Umbral Alto + Agudos Sedosos)
 //==============================================================================
 class ConsoleEqWithTubeStage
 {
@@ -732,6 +740,7 @@ public:
     void prepare (double sampleRate)
     {
         sr = sampleRate > 0.0 ? sampleRate : 176400.0;
+        eqWarmSplitCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 1800.0f / static_cast<float> (sr));
         hpf.prepare (sr);
         charLow.prepare (sr);
         charHigh.prepare (sr);
@@ -753,6 +762,7 @@ public:
         mid.reset();
         high.reset();
         highSoften.reset();
+        eqLowState.fill (0.0f);
         dcIn.fill (0.0f);
         dcOut.fill (0.0f);
     }
@@ -773,9 +783,10 @@ public:
 
         currentModel = std::clamp (eqModel, 0, 3);
 
-        const float lowBoost  = std::max (0.0f, lowDb);
-        const float midBoost  = std::max (0.0f, midDb);
-        const float highBoost = std::max (0.0f, highDb);
+        // Umbral de +2.0 dB antes de excitar los inductores para mantener headroom cristalino
+        const float lowBoost  = std::max (0.0f, lowDb  - 2.0f);
+        const float midBoost  = std::max (0.0f, midDb  - 2.0f);
+        const float highBoost = std::max (0.0f, highDb - 2.0f);
 
         lowInductorDrive = 0.0f;
         midInductorDrive = 0.0f;
@@ -798,9 +809,9 @@ public:
             mid.setBell      (fMid, midDb, 0.72f + std::abs (midDb) * 0.025f);
             high.setHighShelf(fHigh, highDb, 0.58f);
 
-            lowInductorDrive = std::clamp (lowBoost * 0.020f, 0.0f, 0.22f);
-            midInductorDrive = std::clamp (midBoost * 0.022f, 0.0f, 0.24f);
-            stageDrive       = 0.04f + std::clamp ((lowBoost + midBoost + highBoost) * 0.010f, 0.0f, 0.16f);
+            lowInductorDrive = std::clamp (lowBoost * 0.015f, 0.0f, 0.16f);
+            midInductorDrive = std::clamp (midBoost * 0.016f, 0.0f, 0.18f);
+            stageDrive       = 0.02f + std::clamp ((lowBoost + midBoost + highBoost * 0.5f) * 0.008f, 0.0f, 0.12f);
         }
         else if (currentModel == 1) // PULTEC EQP-1A
         {
@@ -808,15 +819,15 @@ public:
             charHigh.setBell     (12500.0f, 0.50f, 0.62f);
 
             low.setLowShelf (fLow * 0.86f, lowDb * 1.15f, 0.52f);
-            if (lowBoost > 0.3f)
-                pultecDip.setBell (fLow * 2.35f, -lowBoost * 0.50f, 1.05f);
+            if (lowDb > 0.3f)
+                pultecDip.setBell (fLow * 2.35f, -std::max (0.0f, lowDb) * 0.50f, 1.05f);
 
             mid.setBell (fMid, midDb, 0.54f);
             high.setBell (fHigh * 0.86f, highDb * 1.08f, 0.62f);
-            if (highBoost > 0.5f)
-                highSoften.setHighShelf (17500.0f, -highBoost * 0.25f, 0.70f);
+            if (highDb > 0.5f)
+                highSoften.setHighShelf (17500.0f, -std::max (0.0f, highDb) * 0.25f, 0.70f);
 
-            stageDrive = 0.05f + std::clamp ((lowBoost * 1.0f + highBoost + midBoost * 0.5f) * 0.012f, 0.0f, 0.20f);
+            stageDrive = 0.025f + std::clamp ((lowBoost * 0.9f + highBoost * 0.6f + midBoost * 0.4f) * 0.009f, 0.0f, 0.14f);
         }
         else if (currentModel == 2) // API 550A
         {
@@ -831,7 +842,7 @@ public:
             mid.setBell      (fMid, midDb, midQ);
             high.setHighShelf(fHigh * 0.88f, highDb, highQ);
 
-            stageDrive = 0.04f + std::clamp ((lowBoost + midBoost * 1.15f + highBoost) * 0.012f, 0.0f, 0.22f);
+            stageDrive = 0.02f + std::clamp ((lowBoost + midBoost * 1.0f + highBoost * 0.5f) * 0.009f, 0.0f, 0.15f);
         }
         else // SSL 4000E
         {
@@ -859,8 +870,8 @@ public:
             const float preLow = x;
             const float postLow = low.processSample (ch, x);
             const float delta = postLow - preLow;
-            const float k = 1.0f + lowInductorDrive * 1.45f;
-            const float satDelta = (std::tanh (delta * k + 0.025f * lowInductorDrive) - std::tanh (0.025f * lowInductorDrive)) / k;
+            const float k = 1.0f + lowInductorDrive * 1.15f;
+            const float satDelta = (std::tanh (delta * k + 0.018f * lowInductorDrive) - std::tanh (0.018f * lowInductorDrive)) / k;
             x = preLow + satDelta;
         }
         else
@@ -875,8 +886,8 @@ public:
             const float preMid = x;
             const float postMid = mid.processSample (ch, x);
             const float delta = postMid - preMid;
-            const float k = 1.0f + midInductorDrive * 1.55f;
-            const float satDelta = (std::tanh (delta * k + 0.020f * midInductorDrive) - std::tanh (0.020f * midInductorDrive)) / k;
+            const float k = 1.0f + midInductorDrive * 1.20f;
+            const float satDelta = (std::tanh (delta * k + 0.015f * midInductorDrive) - std::tanh (0.015f * midInductorDrive)) / k;
             x = preMid + satDelta;
         }
         else
@@ -887,32 +898,38 @@ public:
         x = high.processSample (ch, x);
         x = highSoften.processSample (ch, x);
 
+        // Color armónico enfocado en graves y medios-graves; agudos limpios y sedosos
         if (stageDrive > 0.001f)
         {
-            float y = x;
+            eqLowState[c] += eqWarmSplitCoeff * (x - eqLowState[c]);
+            const float lowPart  = eqLowState[c];
+            const float highPart = x - lowPart;
+
+            float warmLow = lowPart;
             if (currentModel == 0)
             {
-                const float g = 1.0f + stageDrive * 0.72f;
-                const float bias = 0.035f * stageDrive;
-                y = (std::tanh (x * g + bias) - std::tanh (bias)) / g;
+                const float g = 1.0f + stageDrive * 0.65f;
+                const float bias = 0.025f * stageDrive;
+                warmLow = (std::tanh (lowPart * g + bias) - std::tanh (bias)) / g;
             }
             else if (currentModel == 1)
             {
-                const float g = 1.0f + stageDrive * 0.78f;
-                const float bias = 0.045f * stageDrive;
-                const float xIn = x * g + bias;
+                const float g = 1.0f + stageDrive * 0.70f;
+                const float bias = 0.032f * stageDrive;
+                const float xIn = lowPart * g + bias;
                 const float shaped = (xIn >= 0.0f)
-                    ? (std::tanh (xIn * 1.08f) / 1.08f)
+                    ? (std::tanh (xIn * 1.06f) / 1.06f)
                     : ((2.0f / juce::MathConstants<float>::pi) * std::atan (xIn * 0.96f) * 1.04f);
-                y = (shaped - std::tanh (bias * 1.08f) / 1.08f) / g;
+                warmLow = (shaped - std::tanh (bias * 1.06f) / 1.06f) / g;
             }
             else if (currentModel == 2)
             {
-                const float g = 1.0f + stageDrive * 0.85f;
-                const float xIn = x * g;
-                y = (xIn / std::sqrt (1.0f + 0.45f * xIn * xIn)) / g;
+                const float g = 1.0f + stageDrive * 0.75f;
+                const float xIn = lowPart * g;
+                warmLow = (xIn / std::sqrt (1.0f + 0.40f * xIn * xIn)) / g;
             }
 
+            const float y = warmLow + highPart;
             const float dc = y - dcIn[c] + 0.9992f * dcOut[c];
             dcIn[c] = y;
             dcOut[c] = dc;
@@ -923,16 +940,18 @@ public:
 private:
     double sr = 176400.0;
     int currentModel = 0;
+    float eqWarmSplitCoeff = 0.06f;
     float lowInductorDrive = 0.0f;
     float midInductorDrive = 0.0f;
     float stageDrive = 0.0f;
     TptSvfStereo hpf, charLow, charHigh, low, pultecDip, mid, high, highSoften;
+    std::array<float, 2> eqLowState { 0.0f, 0.0f };
     std::array<float, 2> dcIn { 0.0f, 0.0f };
     std::array<float, 2> dcOut { 0.0f, 0.0f };
 };
 
 //==============================================================================
-// Compresor Vintage de Alta Gama (Intacto: 1176LN, LA-2A, Vari-Mu, Parallel)
+// Compresor Vintage 10/10 (1176LN Program-Dependent Release + Makeup Calibrado)
 //==============================================================================
 class VintageCompressor
 {
@@ -967,23 +986,23 @@ public:
         stereoLinked = linkStereo;
         allowGrit = enableHarmonicGrit;
 
-        if (compType == 0) // 1176LN
+        if (compType == 0) // 1176LN (ahora con release dependiente del programa)
         {
-            ratio = 6.0f; attackMs = 0.35f; relFastMs = 48.0f; relSlowMs = 140.0f;
-            kneeDb = 2.5f; isFeedback = true; isOpto = false; isVariMu = false;
-            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.24f, 0.0f, 7.5f);
+            ratio = 6.0f; attackMs = 0.35f; relFastMs = 45.0f; relSlowMs = 180.0f;
+            kneeDb = 2.5f; isFeedback = true; isOpto = true; isVariMu = false;
+            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.20f, 0.0f, 6.5f);
         }
         else if (compType == 1) // LA-2A
         {
             ratio = 3.5f; attackMs = 9.5f; relFastMs = 62.0f; relSlowMs = 680.0f;
             kneeDb = 7.0f; isFeedback = true; isOpto = true; isVariMu = false;
-            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.20f, 0.0f, 6.0f);
+            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.18f, 0.0f, 5.5f);
         }
         else if (compType == 2) // Mastering (Vari-Mu Tube)
         {
             ratio = 2.0f; attackMs = 16.0f; relFastMs = 145.0f; relSlowMs = 420.0f;
             kneeDb = 9.5f; isFeedback = false; isOpto = true; isVariMu = true;
-            makeupDb = std::clamp ((-thresholdDb - 12.0f) * 0.16f, 0.0f, 5.0f);
+            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.14f, 0.0f, 4.5f);
         }
         else // Parallel Crush
         {
@@ -1075,7 +1094,7 @@ private:
         rmsSq[c] += rmsCoeff * (detLevel * detLevel - rmsSq[c]);
         const float rmsVal = std::sqrt (std::max (0.0f, rmsSq[c]));
         const float effectiveLevel = isVariMu ? (0.65f * rmsVal + 0.35f * detLevel)
-                                              : (isOpto ? (0.45f * rmsVal + 0.55f * detLevel) : detLevel);
+                                              : ((model == 1) ? (0.45f * rmsVal + 0.55f * detLevel) : detLevel);
 
         const float levelDb = juce::Decibels::gainToDecibels (effectiveLevel + 1e-6f);
 
@@ -1103,7 +1122,7 @@ private:
             else
                 envSlow[c] = relSlowCoeff * envSlow[c] + (1.0f - relSlowCoeff) * targetGrDb;
 
-            const float slowWeight = (model == 1) ? 0.52f : 0.35f;
+            const float slowWeight = (model == 1) ? 0.52f : ((model == 0) ? 0.28f : 0.35f);
             return (1.0f - slowWeight) * envFast[c] + slowWeight * envSlow[c];
         }
 
@@ -1201,7 +1220,8 @@ public:
     {
         if (buffer.getNumChannels() < 2) return;
 
-        const bool anyActive = s.eqOn || s.compOn || s.parallelOn || s.tubeDrive > 0.005f || s.speakerBreakup;
+        const bool preampActive = (s.tubeDrive > 0.005f || s.speakerBreakup || s.tubeCircuit < 3);
+        const bool anyActive = s.eqOn || s.compOn || s.parallelOn || preampActive;
         if (! anyActive)
         {
             activeGrDb.store (0.0f);
@@ -1220,7 +1240,7 @@ public:
                 float L = ptrL[i];
                 float R = ptrR[i];
 
-                if (s.tubeDrive > 0.005f || s.speakerBreakup)
+                if (preampActive)
                 {
                     L = pre.processSample (0, L, s.tubeCircuit, s.tubeDrive, s.speakerBreakup);
                     R = pre.processSample (1, R, s.tubeCircuit, s.tubeDrive, s.speakerBreakup);

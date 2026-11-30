@@ -987,7 +987,7 @@ private:
 };
 
 //==============================================================================
-// Compresor Vintage Inteligente (Air Comp + Perceptual SC + Crest + Lookahead)
+// Compresor Vintage Inteligente (Feedback Auténtico + Air Comp + Perceptual SC)
 //==============================================================================
 class VintageCompressor
 {
@@ -1009,15 +1009,6 @@ public:
         rmsCoeff = 1.0f - std::exp (-1.0f / (0.012f * fs));
         airLpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 9500.0f / fs);
 
-        // Micro-lookahead de 1.2 ms (solo usado cuando enableLookahead = true en 4x HQ)
-        laSamples = std::max<size_t> (1, static_cast<size_t> (0.0012f * fs));
-        laBufSize = 1;
-        while (laBufSize <= laSamples + 4) laBufSize <<= 1;
-        laMask = laBufSize - 1;
-        laBufL.assign (laBufSize, 0.0f);
-        laBufR.assign (laBufSize, 0.0f);
-        laWritePos = 0;
-
         reset();
     }
 
@@ -1028,9 +1019,6 @@ public:
         rmsSq.fill (0.0f);
         fbOut.fill (0.0f);
         airLpState.fill (0.0f);
-        std::fill (laBufL.begin(), laBufL.end(), 0.0f);
-        std::fill (laBufR.begin(), laBufR.end(), 0.0f);
-        laWritePos = 0;
         scHpf.reset();
         percepSubHp.reset();
         percepMidPeak.reset();
@@ -1038,46 +1026,43 @@ public:
         gainReductionDb.store (0.0f);
     }
 
-    size_t getLookaheadSamples() const noexcept { return useLookahead ? laSamples : 0; }
-
     void configure (int compType, float thresholdDb, bool useScFilter, bool linkStereo,
-                    bool enableHarmonicGrit = true, bool enableLookahead = false)
+                    bool enableHarmonicGrit = true, bool /*unusedLookahead*/ = false)
     {
         model = compType;
         thresh = thresholdDb;
         scFilterOn = useScFilter;
         stereoLinked = linkStereo;
         allowGrit = enableHarmonicGrit;
-        useLookahead = enableLookahead;
 
-        if (compType == 0) // 1176LN
+        if (compType == 0) // 1176LN (FET — Topología Feedback Auténtica + Makeup calibrado)
         {
             ratio = 6.0f; attackMs = 0.35f; relFastMs = 45.0f; relSlowMs = 180.0f;
             kneeDb = 2.5f; isFeedback = true; isOpto = true; isVariMu = false;
-            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.20f, 0.0f, 6.5f);
+            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.36f, 0.0f, 11.5f);
         }
-        else if (compType == 1) // LA-2A
+        else if (compType == 1) // LA-2A (Opto — Topología Feedback)
         {
             ratio = 3.5f; attackMs = 9.5f; relFastMs = 62.0f; relSlowMs = 680.0f;
             kneeDb = 7.0f; isFeedback = true; isOpto = true; isVariMu = false;
-            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.18f, 0.0f, 5.5f);
+            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.28f, 0.0f, 9.0f);
         }
         else if (compType == 2) // Mastering (Vari-Mu Tube)
         {
             ratio = 2.0f; attackMs = 16.0f; relFastMs = 145.0f; relSlowMs = 420.0f;
             kneeDb = 9.5f; isFeedback = false; isOpto = true; isVariMu = true;
-            makeupDb = std::clamp ((-thresholdDb - 14.0f) * 0.14f, 0.0f, 4.5f);
+            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.22f, 0.0f, 7.0f);
         }
         else // Parallel Crush
         {
             ratio = 14.0f; attackMs = 0.22f; relFastMs = 40.0f; relSlowMs = 120.0f;
             kneeDb = 2.0f; isFeedback = true; isOpto = true; isVariMu = false;
-            makeupDb = 5.5f;
+            makeupDb = 6.5f;
         }
 
         const float fs = static_cast<float> (sr);
         atkCoeff     = std::exp (-1.0f / (0.001f * attackMs  * fs));
-        atkSlowCoeff = std::exp (-1.0f / (0.001f * (attackMs + 2.2f) * fs)); // Para Crest Factor alto
+        atkSlowCoeff = std::exp (-1.0f / (0.001f * (attackMs + 2.2f) * fs));
         relFastCoeff = std::exp (-1.0f / (0.001f * relFastMs * fs));
         relSlowCoeff = std::exp (-1.0f / (0.001f * relSlowMs * fs));
         makeupLin    = juce::Decibels::decibelsToGain (makeupDb);
@@ -1085,21 +1070,8 @@ public:
 
     inline void processStereoSample (float& inL, float& inR, float wetMix, float& frameMaxGr) noexcept
     {
-        // Micro-Lookahead opcional (1.2 ms en MIXING 4x HQ)
-        float audioL = inL;
-        float audioR = inR;
-        if (useLookahead)
-        {
-            laBufL[laWritePos] = inL;
-            laBufR[laWritePos] = inR;
-            const size_t readPos = (laWritePos - laSamples) & laMask;
-            audioL = laBufL[readPos];
-            audioR = laBufR[readPos];
-            laWritePos = (laWritePos + 1) & laMask;
-        }
-
-        float srcL = (isFeedback && ! useLookahead) ? fbOut[0] : inL;
-        float srcR = (isFeedback && ! useLookahead) ? fbOut[1] : inR;
+        float srcL = isFeedback ? fbOut[0] : inL;
+        float srcR = isFeedback ? fbOut[1] : inR;
 
         // Detector Perceptual (sensible al oído humano: 3 kHz + corte subgrave 45 Hz)
         float detL = percepMidPeak.processSample (0, percepSubHp.processSample (0, srcL));
@@ -1135,8 +1107,8 @@ public:
         const float gainL = juce::Decibels::decibelsToGain (-grL);
         const float gainR = juce::Decibels::decibelsToGain (-grR);
 
-        float compL = audioL * gainL;
-        float compR = audioR * gainR;
+        float compL = inL * gainL;
+        float compR = inR * gainR;
 
         fbOut[0] = compL;
         fbOut[1] = compR;
@@ -1165,7 +1137,7 @@ public:
             airLpState[1] += airLpCoeff * (compR - airLpState[1]);
             const float airL = compL - airLpState[0];
             const float airR = compR - airLpState[1];
-            const float airBoost = std::clamp (avgGr * 0.024f, 0.0f, 0.22f); // hasta ~+1.7 dB sedosos
+            const float airBoost = std::clamp (avgGr * 0.024f, 0.0f, 0.22f);
             compL += airL * airBoost;
             compR += airR * airBoost;
         }
@@ -1173,8 +1145,8 @@ public:
         compL *= makeupLin;
         compR *= makeupLin;
 
-        inL = audioL * (1.0f - wetMix) + compL * wetMix;
-        inR = audioR * (1.0f - wetMix) + compR * wetMix;
+        inL = inL * (1.0f - wetMix) + compL * wetMix;
+        inR = inR * (1.0f - wetMix) + compR * wetMix;
 
         const float m = std::max (grL, grR);
         if (m > frameMaxGr) frameMaxGr = m;
@@ -1238,10 +1210,7 @@ private:
     float atkCoeff = 0.9f, atkSlowCoeff = 0.95f, relFastCoeff = 0.99f, relSlowCoeff = 0.999f;
     float rmsCoeff = 0.001f, airLpCoeff = 0.25f;
     bool isFeedback = false, isOpto = false, isVariMu = false, scFilterOn = false, stereoLinked = true;
-    bool allowGrit = true, useLookahead = false;
-
-    size_t laSamples = 1, laBufSize = 256, laMask = 255, laWritePos = 0;
-    std::vector<float> laBufL, laBufR;
+    bool allowGrit = true;
 
     std::array<float, 2> envFast { 0.0f, 0.0f };
     std::array<float, 2> envSlow { 0.0f, 0.0f };
@@ -1253,7 +1222,7 @@ private:
 };
 
 //==============================================================================
-// Balanceador Tonal Adaptativo de 4 Bandas (Estilo oeksound Bloom — 0ms)
+// Balanceador Tonal Adaptativo de 4 Bandas (Smooth 25ms + Loudness Match RMS)
 //==============================================================================
 class AdaptiveBloomStage
 {
@@ -1263,11 +1232,12 @@ public:
         const double sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
 
-        c1 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 180.0f  / fs); // Low / Low-Mid
-        c2 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 680.0f  / fs); // Low-Mid / High-Mid
-        c3 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 3800.0f / fs); // High-Mid / Air
+        c1 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 180.0f  / fs);
+        c2 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 680.0f  / fs);
+        c3 = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 3800.0f / fs);
 
-        envCoeff = 1.0f - std::exp (-1.0f / (0.085f * fs)); // 85 ms suave y musical
+        envCoeff        = 1.0f - std::exp (-1.0f / (0.085f * fs)); // 85 ms musical
+        modeSmoothCoeff = 1.0f - std::exp (-1.0f / (0.025f * fs)); // 25 ms anti-clic
         reset();
     }
 
@@ -1276,26 +1246,40 @@ public:
         s1.fill (0.0f); s2.fill (0.0f); s3.fill (0.0f);
         bandEnv.fill (0.0f);
         totalEnv = 0.0f;
+        smIntensity = 0.0f;
+        inRmsSq = 0.0f;
+        outRmsSq = 0.0f;
+        smMatchGain = 1.0f;
+    }
+
+    inline bool isActive (int bloomMode) const noexcept
+    {
+        return bloomMode > 0 || smIntensity > 0.0005f;
     }
 
     // bloomMode: 0 = OFF, 1 = SUBTLE, 2 = DEEP
     inline void processStereoSample (float& l, float& r, int bloomMode) noexcept
     {
-        if (bloomMode <= 0) return;
+        const float targetIntensity = (bloomMode <= 0) ? 0.0f : ((bloomMode == 1) ? 0.55f : 1.0f);
+        smIntensity += modeSmoothCoeff * (targetIntensity - smIntensity);
 
-        const float intensity = (bloomMode == 1) ? 0.55f : 1.0f;
-        const float maxGain   = (bloomMode == 1) ? 1.22f : 1.38f;
-        const float minGain   = (bloomMode == 1) ? 0.80f : 0.68f;
+        if (smIntensity < 0.0005f && bloomMode <= 0)
+        {
+            smIntensity = 0.0f;
+            return;
+        }
 
-        // Dividir en 4 bandas complementarias (fase mínima, suma exacta = señal original)
+        const float maxGain = 1.0f + 0.38f * smIntensity;
+        const float minGain = 1.0f - 0.32f * smIntensity;
+
         s1[0] += c1 * (l - s1[0]); s1[1] += c1 * (r - s1[1]);
         s2[0] += c2 * (l - s2[0]); s2[1] += c2 * (r - s2[1]);
         s3[0] += c3 * (l - s3[0]); s3[1] += c3 * (r - s3[1]);
 
-        const float b0L = s1[0],         b0R = s1[1];         // < 180 Hz (Peso)
-        const float b1L = s2[0] - s1[0], b1R = s2[1] - s1[1]; // 180 - 680 Hz (Barro / Cuerpo)
-        const float b2L = s3[0] - s2[0], b2R = s3[1] - s2[1]; // 680 - 3800 Hz (Presencia)
-        const float b3L = l - s3[0],     b3R = r - s3[1];     // > 3800 Hz (Aire)
+        const float b0L = s1[0],         b0R = s1[1];
+        const float b1L = s2[0] - s1[0], b1R = s2[1] - s1[1];
+        const float b2L = s3[0] - s2[0], b2R = s3[1] - s2[1];
+        const float b3L = l - s3[0],     b3R = r - s3[1];
 
         const std::array<float, 4> e {
             0.5f * (std::abs (b0L) + std::abs (b0R)),
@@ -1311,26 +1295,38 @@ public:
         totalEnv += envCoeff * (sumE - totalEnv);
         if (totalEnv < 0.0005f) return;
 
-        // Curva objetivo perceptual de "disco terminado" (peso firme, medios-graves limpios, aire sedoso)
         static constexpr std::array<float, 4> targetRatio { 0.30f, 0.22f, 0.27f, 0.21f };
         std::array<float, 4> g {};
 
         for (size_t k = 0; k < 4; ++k)
         {
             const float curRatio = bandEnv[k] / sumE;
-            const float err = (targetRatio[k] - curRatio) * intensity * 1.45f;
+            const float err = (targetRatio[k] - curRatio) * smIntensity * 1.45f;
             g[k] = std::clamp (1.0f + err, minGain, maxGain);
         }
 
-        l = b0L * g[0] + b1L * g[1] + b2L * g[2] + b3L * g[3];
-        r = b0R * g[0] + b1R * g[1] + b2R * g[2] + b3R * g[3];
+        const float outL = b0L * g[0] + b1L * g[1] + b2L * g[2] + b3L * g[3];
+        const float outR = b0R * g[0] + b1R * g[1] + b2R * g[2] + b3R * g[3];
+
+        // Loudness Match RMS automático para A/B 100% honesto
+        const float inPow  = 0.5f * (l * l + r * r);
+        const float outPow = 0.5f * (outL * outL + outR * outR);
+        inRmsSq  += envCoeff * (inPow  - inRmsSq);
+        outRmsSq += envCoeff * (outPow - outRmsSq);
+        const float rawMatch = std::clamp (std::sqrt ((inRmsSq + 1e-7f) / (outRmsSq + 1e-7f)), 0.78f, 1.18f);
+        smMatchGain += envCoeff * (rawMatch - smMatchGain);
+
+        l = outL * smMatchGain;
+        r = outR * smMatchGain;
     }
 
 private:
-    float c1 = 0.01f, c2 = 0.04f, c3 = 0.20f, envCoeff = 0.0002f;
+    float c1 = 0.01f, c2 = 0.04f, c3 = 0.20f, envCoeff = 0.0002f, modeSmoothCoeff = 0.001f;
     std::array<float, 2> s1 {}, s2 {}, s3 {};
     std::array<float, 4> bandEnv {};
     float totalEnv = 0.0f;
+    float smIntensity = 0.0f;
+    float inRmsSq = 0.0f, outRmsSq = 0.0f, smMatchGain = 1.0f;
 };
 
 //==============================================================================
@@ -1373,8 +1369,7 @@ public:
 
     int getOversampledLatencySamples() const
     {
-        return static_cast<int> (oversampling.getLatencyInSamples())
-             + static_cast<int> (mainComp4x.getLookaheadSamples() / 4);
+        return static_cast<int> (oversampling.getLatencyInSamples());
     }
 
     float getMainCompGrDb() const { return activeGrDb.load(); }
@@ -1391,8 +1386,7 @@ public:
 
     void configureComps (int compType, float thresholdDb, bool useScFilter, bool linkStereo)
     {
-        // En MIXING 4x HQ se activa micro-lookahead de 1.2 ms; en TRACKING 1x sigue en 0 ms
-        mainComp4x.configure (compType, thresholdDb, useScFilter, linkStereo, true, true);
+        mainComp4x.configure (compType, thresholdDb, useScFilter, linkStereo, true, false);
         parallelComp4x.configure (3, -24.0f, true, true, true, false);
 
         mainComp1x.configure (compType, thresholdDb, useScFilter, linkStereo, false, false);
@@ -1419,7 +1413,8 @@ public:
         if (buffer.getNumChannels() < 2) return;
 
         const bool preampActive = (s.tubeDrive > 0.005f || s.speakerBreakup || s.tubeCircuit < 3);
-        const bool anyActive = s.eqOn || s.compOn || s.parallelOn || preampActive || (s.bloomMode > 0);
+        const bool bloomActive  = s.hqOversampling ? bloom4x.isActive (s.bloomMode) : bloom1x.isActive (s.bloomMode);
+        const bool anyActive    = s.eqOn || s.compOn || s.parallelOn || preampActive || bloomActive;
         if (! anyActive)
         {
             activeGrDb.store (0.0f);
@@ -1465,7 +1460,7 @@ public:
                     R = R + (pR - R) * s.parallelAmount;
                 }
 
-                if (s.bloomMode > 0)
+                if (bloom.isActive (s.bloomMode))
                     bloom.processStereoSample (L, R, s.bloomMode);
 
                 ptrL[i] = L;

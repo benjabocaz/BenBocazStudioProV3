@@ -924,8 +924,14 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         "13. Vocal Tight Doubler (Haas L/R)",
         "14. Chorus Wide Loose (Organic Room)"
     }, 1);
-    presetBox.setSelectedItemIndex (0, juce::dontSendNotification);
-    presetBox.onChange = [this] { applyFactoryPreset (presetBox.getSelectedItemIndex()); };
+   const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
+    presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
+    presetBox.onChange = [this]
+    {
+        const int idx = presetBox.getSelectedItemIndex();
+        audioProcessor.apvts.state.setProperty ("currentPreset", idx, nullptr);
+        applyFactoryPreset (idx);
+    };
     addAndMakeVisible (presetBox);
 
     snapCenterBtn.setToggleState (true, juce::dontSendNotification);

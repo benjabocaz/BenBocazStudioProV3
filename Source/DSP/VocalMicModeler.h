@@ -12,6 +12,10 @@ public:
         invLow.prepare (sr);  invMid1.prepare (sr);  invMid2.prepare (sr);  invHigh.prepare (sr);
         tgtLow.prepare (sr);  tgtMid1.prepare (sr);  tgtMid2.prepare (sr);  tgtHigh.prepare (sr);
 
+        // Detector de transientes filtrado sobre 800 Hz (ignora plosivas "P/B" en graves)
+        transDetectHp.prepare (sr);
+        transDetectHp.setHighPass (800.0f, 0.7071f);
+
         // Banda 1: Detector dinámico de aspereza en medios-altos (2.6 kHz - 5.6 kHz)
         harshHp.prepare (sr);
         harshHp.setHighPass (2600.0f, 0.7071f);
@@ -22,12 +26,14 @@ public:
         sibDetectHp.prepare (sr);
         sibDetectHp.setHighPass (6200.0f, 0.7071f);
 
-        envAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0020f * fs));
-        envRelCoeff   = 1.0f - std::exp (-1.0f / (0.0450f * fs));
-        harshAtkCoeff = 1.0f - std::exp (-1.0f / (0.0025f * fs));
-        harshRelCoeff = 1.0f - std::exp (-1.0f / (0.0400f * fs));
-        sibAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0012f * fs));
-        sibRelCoeff   = 1.0f - std::exp (-1.0f / (0.0260f * fs));
+        envAtkCoeff     = 1.0f - std::exp (-1.0f / (0.0020f * fs));
+        envRelCoeff     = 1.0f - std::exp (-1.0f / (0.0450f * fs));
+        transFastCoeff  = 1.0f - std::exp (-1.0f / (0.0008f * fs)); // 0.8 ms
+        transSlowCoeff  = 1.0f - std::exp (-1.0f / (0.0180f * fs)); // 18 ms
+        harshAtkCoeff   = 1.0f - std::exp (-1.0f / (0.0025f * fs));
+        harshRelCoeff   = 1.0f - std::exp (-1.0f / (0.0400f * fs));
+        sibAtkCoeff     = 1.0f - std::exp (-1.0f / (0.0012f * fs));
+        sibRelCoeff     = 1.0f - std::exp (-1.0f / (0.0260f * fs));
 
         smInGain.reset (sr, 0.015);
         smOutGain.reset (sr, 0.015);
@@ -39,10 +45,13 @@ public:
     {
         invLow.reset(); invMid1.reset(); invMid2.reset(); invHigh.reset();
         tgtLow.reset(); tgtMid1.reset(); tgtMid2.reset(); tgtHigh.reset();
+        transDetectHp.reset();
         harshHp.reset(); harshLp.reset();
         sibDetectHp.reset();
 
         capEnv.fill (0.0f);
+        transFastEnv.fill (0.0f);
+        transSlowEnv.fill (0.0f);
         harshEnv.fill (0.0f);
         sibEnv.fill (0.0f);
         dcIn.fill (0.0f);
@@ -51,8 +60,11 @@ public:
 
     void updateCurves (int sourceMicIdx, int targetMicIdx)
     {
+        sourceIdx = std::clamp (sourceMicIdx, 0, 3);
+        targetIdx = std::clamp (targetMicIdx, 0, 2);
+
         // 1. DE-VOICING FIDEDIGNO DEL MICRÓFONO DE ENTRADA (4 bandas TPT-SVF)
-        switch (sourceMicIdx)
+        switch (sourceIdx)
         {
             case 0: // Shure SM27 (Condensador plano con leve presencia en 7-9 kHz)
                 invLow.setLowShelf   (150.0f,  0.6f, 0.72f);
@@ -84,7 +96,6 @@ public:
         }
 
         // 2. CURVA DE CÁPSULA DEL MICRÓFONO DESTINO
-        targetIdx = std::clamp (targetMicIdx, 0, 2);
         switch (targetIdx)
         {
             case 0: // Sony C-800G (Brillo hi-fi sedoso + presencia limpia + sub firme)
@@ -108,6 +119,17 @@ public:
                 tgtHigh.setHighShelf (12800.0f,-0.9f, 0.70f);
                 break;
         }
+
+        // 3. DIFERENCIA FÍSICA DE TRANSIENTES (Inercia de bobina vs. diafragma)
+        // Valores positivos = despierta/acelera ataque; negativos = redondea suavemente
+        static constexpr std::array<std::array<float, 3>, 4> transMatrix {{
+            //  C-800G   TLM103   Aston
+            { -0.10f,   0.04f,  -0.14f }, // 0: Shure SM27 (condensador rápido)
+            {  0.25f,   0.36f,   0.14f }, // 1: Shure SM57 (bobina dinámica)
+            {  0.30f,   0.42f,   0.18f }, // 2: Shure SM7B (bobina dinámica pesada)
+            { -0.08f,   0.08f,  -0.12f }  // 3: Generic LDC
+        }};
+        transientAmount = transMatrix[static_cast<size_t> (sourceIdx)][static_cast<size_t> (targetIdx)];
     }
 
     void process (juce::AudioBuffer<float>& buffer, bool enabled, float inputDb, float outputDb)
@@ -120,9 +142,8 @@ public:
         const int numCh = std::min (2, buffer.getNumChannels());
         const int numSamples = buffer.getNumSamples();
 
-        // Sensibilidad del guardián de aspereza/sibilancia según el micrófono destino
-        const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f; // TLM 103 tiene más empuje en 5 kHz
-        const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f; // C-800G tiene más aire sobre 10 kHz
+        const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f;
+        const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f;
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -145,14 +166,31 @@ public:
                 x = tgtMid2.processSample (ch, x);
                 x = tgtHigh.processSample (ch, x);
 
-                // 2. Envolvente general de la voz + micro-dinámica natural de diafragma
+                // 2. Emulación física de transientes (bobina pesada <-> diafragma ligero)
+                const float tSig = std::abs (transDetectHp.processSample (ch, x));
+                transFastEnv[c] += transFastCoeff * (tSig - transFastEnv[c]);
+                transSlowEnv[c] += transSlowCoeff * (tSig - transSlowEnv[c]);
+                const float transDelta = std::max (0.0f, transFastEnv[c] - transSlowEnv[c]);
+
+                if (transientAmount > 0.005f)
+                {
+                    const float tBoost = 1.0f + std::clamp (transDelta * transientAmount * 2.2f, 0.0f, 0.35f);
+                    x *= tBoost;
+                }
+                else if (transientAmount < -0.005f)
+                {
+                    const float tSoft = 1.0f / (1.0f + std::clamp (transDelta * (-transientAmount) * 2.4f, 0.0f, 0.25f));
+                    x *= tSoft;
+                }
+
+                // 3. Envolvente general de la voz + micro-dinámica natural de diafragma
                 const float absX = std::abs (x);
                 const float cCoeff = (absX > capEnv[c]) ? envAtkCoeff : envRelCoeff;
                 capEnv[c] += cCoeff * (absX - capEnv[c]);
                 const float capComp = 1.0f / (1.0f + capEnv[c] * (targetIdx == 1 ? 0.14f : 0.22f));
                 x *= capComp;
 
-                // 3A. Control dinámico relativo de aspereza (2.6 - 5.6 kHz, estilo Soothe)
+                // 4A. Control dinámico relativo de aspereza (2.6 - 5.6 kHz, estilo Soothe)
                 const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, x));
                 const float absHarsh  = std::abs (harshBand);
                 const float hCoeff    = (absHarsh > harshEnv[c]) ? harshAtkCoeff : harshRelCoeff;
@@ -163,7 +201,7 @@ public:
                 const float harshDuck   = std::clamp (harshOver * 2.2f, 0.0f, harshMaxDuck);
                 x -= harshBand * harshDuck;
 
-                // 3B. Control dinámico relativo de sibilancias (6.2 kHz+)
+                // 4B. Control dinámico relativo de sibilancias (6.2 kHz+)
                 const float sibBand = sibDetectHp.processSample (ch, x);
                 const float absSib  = std::abs (sibBand);
                 const float sCoeff  = (absSib > sibEnv[c]) ? sibAtkCoeff : sibRelCoeff;
@@ -174,7 +212,7 @@ public:
                 const float sibDuck   = std::clamp (sibOver * 2.6f, 0.0f, sibMaxDuck);
                 x -= sibBand * sibDuck;
 
-                // 4. Etapa electrónica real del micrófono destino
+                // 5. Etapa electrónica real del micrófono destino
                 float y = x;
                 if (targetIdx == 0) // Sony C-800G: Válvula 6AU6 con Dynamic Cathode Bias y Sag
                 {
@@ -207,20 +245,25 @@ public:
 
 private:
     double sr = 44100.0;
+    int sourceIdx = 0;
     int targetIdx = 0;
+    float transientAmount = 0.0f;
 
     TptSvfStereo invLow, invMid1, invMid2, invHigh;
     TptSvfStereo tgtLow, tgtMid1, tgtMid2, tgtHigh;
-    StereoBiquad harshHp, harshLp, sibDetectHp;
+    StereoBiquad transDetectHp, harshHp, harshLp, sibDetectHp;
 
     juce::SmoothedValue<float> smInGain { 1.0f }, smOutGain { 1.0f };
     float envAtkCoeff = 0.01f, envRelCoeff = 0.0005f;
+    float transFastCoeff = 0.025f, transSlowCoeff = 0.0012f;
     float harshAtkCoeff = 0.01f, harshRelCoeff = 0.0008f;
     float sibAtkCoeff = 0.02f, sibRelCoeff = 0.001f;
 
-    std::array<float, 2> capEnv   { 0.0f, 0.0f };
-    std::array<float, 2> harshEnv { 0.0f, 0.0f };
-    std::array<float, 2> sibEnv   { 0.0f, 0.0f };
-    std::array<float, 2> dcIn     { 0.0f, 0.0f };
-    std::array<float, 2> dcOut    { 0.0f, 0.0f };
+    std::array<float, 2> capEnv       { 0.0f, 0.0f };
+    std::array<float, 2> transFastEnv { 0.0f, 0.0f };
+    std::array<float, 2> transSlowEnv { 0.0f, 0.0f };
+    std::array<float, 2> harshEnv     { 0.0f, 0.0f };
+    std::array<float, 2> sibEnv       { 0.0f, 0.0f };
+    std::array<float, 2> dcIn         { 0.0f, 0.0f };
+    std::array<float, 2> dcOut        { 0.0f, 0.0f };
 };

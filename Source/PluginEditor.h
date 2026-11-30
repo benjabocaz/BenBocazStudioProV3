@@ -100,7 +100,81 @@ private:
     juce::Point<float> dragOffset { 0.0f, 0.0f };
 };
 
-class BenBocazStudioProEditor : public juce::AudioProcessorEditor
+class BloomButton : public juce::Button
+{
+public:
+    BloomButton() : juce::Button ("Bloom") {}
+
+    void setBloomState (int newState)
+    {
+        newState = std::clamp (newState, 0, 2);
+        if (state != newState)
+        {
+            state = newState;
+            repaint();
+        }
+    }
+
+    int getBloomState() const noexcept { return state; }
+
+    void paintButton (juce::Graphics& g, bool shouldDrawButtonAsHighlighted, bool /*isDown*/) override
+    {
+        auto bounds = getLocalBounds().toFloat().reduced (1.0f);
+        const float corner = 6.0f;
+
+        juce::Colour bgTop, bgBot, borderCol, textCol;
+        juce::String labelText;
+
+        if (state == 0)
+        {
+            bgTop     = juce::Colour (0xff26282c);
+            bgBot     = juce::Colour (0xff191b1e);
+            borderCol = shouldDrawButtonAsHighlighted ? juce::Colour (0xff7a808a) : juce::Colour (0xff454a52);
+            textCol   = juce::Colour (0xffa8b0bc);
+            labelText = "Bloom";
+        }
+        else if (state == 1)
+        {
+            bgTop     = juce::Colour (0xff4d361c);
+            bgBot     = juce::Colour (0xff2c1f10);
+            borderCol = juce::Colour (0xffd89b44);
+            textCol   = juce::Colour (0xfff6cf88);
+            labelText = "Bloom \u00b7 Subtle";
+        }
+        else
+        {
+            bgTop     = juce::Colour (0xff8a561e);
+            bgBot     = juce::Colour (0xff52310f);
+            borderCol = juce::Colour (0xffffc66d);
+            textCol   = juce::Colour (0xfffff2d6);
+            labelText = "Bloom \u00b7 Deep";
+        }
+
+        juce::ColourGradient grad (bgTop, bounds.getX(), bounds.getY(),
+                                   bgBot, bounds.getX(), bounds.getBottom(), false);
+        g.setGradientFill (grad);
+        g.fillRoundedRectangle (bounds, corner);
+
+        if (state > 0)
+        {
+            g.setColour (borderCol.withAlpha (state == 2 ? 0.30f : 0.15f));
+            g.drawRoundedRectangle (bounds.expanded (0.5f), corner, 2.5f);
+        }
+
+        g.setColour (borderCol);
+        g.drawRoundedRectangle (bounds, corner, 1.25f);
+
+        g.setColour (textCol);
+        g.setFont (juce::Font ("Georgia", 15.0f, juce::Font::bold | juce::Font::italic));
+        g.drawFittedText (labelText, bounds.toNearestInt().reduced (6, 0), juce::Justification::centred, 1);
+    }
+
+private:
+    int state = 0;
+};
+
+class BenBocazStudioProEditor : public juce::AudioProcessorEditor,
+                                private juce::Timer
 {
 public:
     explicit BenBocazStudioProEditor (BenBocazStudioProProcessor&);
@@ -110,6 +184,7 @@ public:
     void resized() override;
 
 private:
+    void timerCallback() override;
     void loadEmbeddedImages();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
@@ -136,7 +211,7 @@ private:
     juce::ToggleButton link34Btn     { "LINK 3+4" };
     juce::TextButton centerSelBtn   { "CENTER MIC" };
     juce::ToggleButton hqModeBtn     { "MIXING 4x HQ" };
-    juce::TextButton tipsBtn        { "i TIPS" };
+    BloomButton bloomBtn;
     juce::TextButton expandStageBtn { "EXPAND STAGE" };
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };

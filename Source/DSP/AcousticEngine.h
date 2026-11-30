@@ -136,7 +136,6 @@ public:
 
     inline void processStereo (float& wetL, float& wetR, float dryRefLevel) noexcept
     {
-        // Envolvente de la pista seca para abrir el ambiente en los silencios
         const float rCoeff = (dryRefLevel > refEnv) ? atkCoeff : relCoeff;
         refEnv += rCoeff * (dryRefLevel - refEnv);
         const float activeGate = std::clamp (refEnv * 3.5f, 0.0f, 1.0f);
@@ -216,26 +215,26 @@ public:
         const float cutHz = std::clamp (lowDecayCutHz, 20.0f, 450.0f);
         hpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * cutHz / static_cast<float> (sr));
 
+        const float invDamp = 1.0f - damp;
         for (size_t i = 0; i < NumLines; ++i)
         {
             baseDelaySamples[i] = std::clamp (delayMs[i] * 0.001f * static_cast<float> (sr),
                                               32.0f, static_cast<float> (bufSize - 64));
             const float delaySec = baseDelaySamples[i] / static_cast<float> (sr);
             lineGain[i] = std::min (0.988f, std::pow (10.0f, -3.0f * delaySec / rt60));
+            lfoInc[i] = juce::MathConstants<float>::twoPi * lfoRates[i] / static_cast<float> (sr);
+            (void) invDamp;
         }
     }
 
     inline void processStereo (float inL, float inR, float& outL, float& outR) noexcept
     {
-        static constexpr std::array<float, NumLines> lfoRates {
-            0.17f, 0.23f, 0.29f, 0.37f, 0.41f, 0.47f, 0.53f, 0.61f
-        };
-
+        const float oneMinusDamp = 1.0f - damp;
         std::array<float, NumLines> delayed {};
 
         for (size_t i = 0; i < NumLines; ++i)
         {
-            lfoPhase[i] += juce::MathConstants<float>::twoPi * lfoRates[i] / static_cast<float> (sr);
+            lfoPhase[i] += lfoInc[i];
             if (lfoPhase[i] > juce::MathConstants<float>::twoPi)
                 lfoPhase[i] -= juce::MathConstants<float>::twoPi;
 
@@ -247,7 +246,7 @@ public:
             const size_t idx1 = (idx0 - 1) & mask;
             const float sample = lines[i][idx0] * (1.0f - frac) + lines[i][idx1] * frac;
 
-            lpState[i] = sample * (1.0f - damp) + lpState[i] * damp;
+            lpState[i] = sample * oneMinusDamp + lpState[i] * damp;
 
             hpState[i] += hpCoeff * (lpState[i] - hpState[i]);
             const float shaped = lpState[i] - hpState[i] * 0.32f;
@@ -284,11 +283,15 @@ public:
     }
 
 private:
+    static constexpr std::array<float, NumLines> lfoRates {
+        0.17f, 0.23f, 0.29f, 0.37f, 0.41f, 0.47f, 0.53f, 0.61f
+    };
+
     double sr = 44100.0;
     size_t bufSize = 16384, mask = 16383, writePos = 0;
     float rt60 = 1.5f, damp = 0.35f, hpCoeff = 0.015f, modDepthSamples = 8.0f;
     std::array<std::vector<float>, NumLines> lines;
-    std::array<float, NumLines> baseDelaySamples {}, lineGain {}, lpState {}, hpState {}, dcIn {}, dcOut {}, lfoPhase {};
+    std::array<float, NumLines> baseDelaySamples {}, lineGain {}, lpState {}, hpState {}, dcIn {}, dcOut {}, lfoPhase {}, lfoInc {};
 };
 
 struct MultiMicRoomConfig
@@ -323,9 +326,8 @@ public:
         smoothCoeff = 1.0f - std::exp (-1.0f / (0.030f * fs));
         smoothInitialized = false;
 
-        // Suavizador natural de transitorios para micrófonos de sala
-        transFastCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs)); // 1.8 ms
-        transSlowCoeff = 1.0f - std::exp (-1.0f / (0.0280f * fs)); // 28 ms
+        transFastCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
+        transSlowCoeff = 1.0f - std::exp (-1.0f / (0.0280f * fs));
 
         size_t needed = static_cast<size_t> (sr * 0.25);
         erBufSize = 1;
@@ -336,7 +338,6 @@ public:
         erBufR.assign (erBufSize, 0.0f);
         erWritePos = 0;
 
-        // Buffer de rebotes tempranos de hormigón/yeso para Echo Chambers (hasta ~100 ms)
         size_t chNeeded = static_cast<size_t> (sr * 0.12);
         chErBufSize = 1;
         while (chErBufSize < chNeeded) chErBufSize <<= 1;
@@ -353,7 +354,6 @@ public:
         roomWetCleaner.prepare (sr);
         chamberWetCleaner.prepare (sr);
 
-        // Decorreladores All-Pass en cascada
         pairDecorL.prepare  (sr, 480.0f);
         pairDecorL2.prepare (sr, 1340.0f);
         pairDecorR.prepare  (sr, 730.0f);
@@ -365,7 +365,6 @@ public:
         ensSpreadL.prepare  (sr, 380.0f);
         ensSpreadR.prepare  (sr, 1120.0f);
 
-        // Voicing automático de micrófonos según fuente
         mainMicVoice.prepare (sr);
         ambMicVoice.prepare (sr);
 
@@ -526,7 +525,7 @@ public:
         float targetLowDb = 0.0f, targetMidDb = 0.0f, targetHighDb = 0.0f;
         float lowFreq = 125.0f, midFreq = 1350.0f, midQ = 0.95f, highFreq = 8500.0f;
 
-        if (rIdx == 0) // Studio A (Shangri-La — 12.5m, cedro cálido)
+        if (rIdx == 0)
         {
             lowFreq = 125.0f;  midFreq = 1350.0f; midQ = 0.95f; highFreq = 8500.0f;
             targetLowDb  = wLive ?  1.8f :  0.3f;
@@ -535,7 +534,7 @@ public:
             roomSubHpf.setHighPass (wLive ? 45.0f : 62.0f, 0.7071f);
             roomBoomDip.setPeak (235.0f, wLive ? -1.8f : -3.2f, 1.05f);
         }
-        else if (rIdx == 1) // Studio B (Canyon — 8.5m, compacto y enfocado)
+        else if (rIdx == 1)
         {
             lowFreq = 145.0f;  midFreq = 2150.0f; midQ = 1.05f; highFreq = 7200.0f;
             targetLowDb  = wLive ?  1.0f : -0.6f;
@@ -544,7 +543,7 @@ public:
             roomSubHpf.setHighPass (wLive ? 54.0f : 70.0f, 0.72f);
             roomBoomDip.setPeak (260.0f, wLive ? -2.2f : -3.6f, 1.15f);
         }
-        else // Volcano (20.0m, piedra/madera expansivo — diferenciado también en Tight)
+        else
         {
             if (wLive)
             {
@@ -569,7 +568,7 @@ public:
         float baseRt60 = 1.85f, damp = 0.35f, lfCutHz = 110.0f;
         float erDampCoeff  = 0.22f;
         float er2DampCoeff = 0.42f;
-        if (rIdx == 0) // Shangri-La
+        if (rIdx == 0)
         {
             baseRt60     = wLive ? 1.85f : 0.95f;
             damp         = wLive ? 0.25f : 0.62f;
@@ -577,7 +576,7 @@ public:
             erDampCoeff  = wLive ? 0.16f : 0.54f;
             er2DampCoeff = wLive ? 0.36f : 0.68f;
         }
-        else if (rIdx == 1) // Canyon
+        else if (rIdx == 1)
         {
             baseRt60     = wLive ? 1.05f : 0.52f;
             damp         = wLive ? 0.32f : 0.68f;
@@ -585,7 +584,7 @@ public:
             erDampCoeff  = wLive ? 0.24f : 0.62f;
             er2DampCoeff = wLive ? 0.48f : 0.74f;
         }
-        else // Volcano (Tight ahora se siente como sala gigante controlada con paneles)
+        else
         {
             baseRt60     = wLive ? 2.65f : 1.38f;
             damp         = wLive ? 0.19f : 0.50f;
@@ -762,10 +761,12 @@ public:
         const float lfoIncR = juce::MathConstants<float>::twoPi * 0.43f / fs;
         const float modDepthSamps = 0.00024f * fs;
 
-        // Piso mínimo de ambiente en MAIN pegado a la fuente (seco en Tight, micro-huella en Live)
         const float mainCloseAmbFloor = wLive ? 0.11f : 0.02f;
-
         constexpr float reMicUnityMakeup = 1.38f;
+        const float oneMinusErDamp  = 1.0f - erDampCoeff;
+        const float oneMinusEr2Damp = 1.0f - er2DampCoeff;
+        const float oneMinusTransF  = 1.0f - transFastCoeff;
+        const float oneMinusTransS  = 1.0f - transSlowCoeff;
 
         auto* left  = buffer.getWritePointer (0);
         auto* right = buffer.getWritePointer (1);
@@ -849,16 +850,16 @@ public:
                         + readFrac (erBufL, smEr2Samples[5]) * 0.18f
                         + readFrac (erBufR, smEr2Samples[7]) * 0.15f) * wallRef2;
 
-            er2DampLpL = er2L * (1.0f - er2DampCoeff) + er2DampLpL * er2DampCoeff;
-            er2DampLpR = er2R * (1.0f - er2DampCoeff) + er2DampLpR * er2DampCoeff;
+            er2DampLpL = er2L * oneMinusEr2Damp + er2DampLpL * er2DampCoeff;
+            er2DampLpR = er2R * oneMinusEr2Damp + er2DampLpR * er2DampCoeff;
             er2L = er2DampLpL;
             er2R = er2DampLpR;
 
             float erFullL = (erSideL + erVertL + erBackL) * wallRef + er2L;
             float erFullR = (erSideR + erVertR + erBackR) * wallRef + er2R;
 
-            erDampLpL = erFullL * (1.0f - erDampCoeff) + erDampLpL * erDampCoeff;
-            erDampLpR = erFullR * (1.0f - erDampCoeff) + erDampLpR * erDampCoeff;
+            erDampLpL = erFullL * oneMinusErDamp + erDampLpL * erDampCoeff;
+            erDampLpR = erFullR * oneMinusErDamp + erDampLpR * erDampCoeff;
             const float erL = erDampLpL;
             const float erR = erDampLpR;
 
@@ -877,7 +878,7 @@ public:
             float mainL = 0.0f, mainR = 0.0f;
             float ambL  = 0.0f, ambR  = 0.0f;
 
-            // ATRIL 1: MAIN — Patrón CARDIOIDE (seco en Tight pegado, micro-huella en Live)
+            // ATRIL 1: MAIN
             if (smGain[0] > 0.0005f)
             {
                 const float g = smGain[0] * smDirWeight[0];
@@ -911,7 +912,7 @@ public:
                 mainR += sR * smPanR[0] * g;
             }
 
-            // ATRIL 2: ROOM PAIR — Patrón FIGURA-8 / BLUMLEIN
+            // ATRIL 2: ROOM PAIR
             if (smGain[1] > 0.0005f)
             {
                 const float g = smGain[1] * 0.80f * smDirWeight[1];
@@ -942,7 +943,7 @@ public:
                 ambR += (mid - side) * smPanR[1] * g;
             }
 
-            // ATRIL 3: FAR L — Patrón OMNIDIRECCIONAL 360°
+            // ATRIL 3: FAR L
             if (smGain[2] > 0.0005f)
             {
                 const float g = smGain[2] * 0.78f * smDirWeight[2];
@@ -966,7 +967,7 @@ public:
                 ambR += capsuleL * smPanR[2] * g;
             }
 
-            // ATRIL 4: FAR R — Patrón OMNIDIRECCIONAL 360°
+            // ATRIL 4: FAR R
             if (smGain[3] > 0.0005f)
             {
                 const float g = smGain[3] * 0.78f * smDirWeight[3];
@@ -990,20 +991,18 @@ public:
                 ambR += capsuleR * smPanR[3] * g;
             }
 
-            // Suavizado natural de transitorios en los mics de ambiente
             const float absAmbL = std::abs (ambL);
             const float absAmbR = std::abs (ambR);
-            ambTransFastL += transFastCoeff * (absAmbL - ambTransFastL);
-            ambTransSlowL += transSlowCoeff * (absAmbL - ambTransSlowL);
-            ambTransFastR += transFastCoeff * (absAmbR - ambTransFastR);
-            ambTransSlowR += transSlowCoeff * (absAmbR - ambTransSlowR);
+            ambTransFastL = transFastCoeff * absAmbL + oneMinusTransF * ambTransFastL;
+            ambTransSlowL = transSlowCoeff * absAmbL + oneMinusTransS * ambTransSlowL;
+            ambTransFastR = transFastCoeff * absAmbR + oneMinusTransF * ambTransFastR;
+            ambTransSlowR = transSlowCoeff * absAmbR + oneMinusTransS * ambTransSlowR;
 
             const float excessL = std::max (0.0f, ambTransFastL - ambTransSlowL);
             const float excessR = std::max (0.0f, ambTransFastR - ambTransSlowR);
             ambL /= (1.0f + excessL * 1.45f);
             ambR /= (1.0f + excessR * 1.45f);
 
-            // Magia under the hood: limpieza dinámica de barro y aspereza solo en el ambiente
             roomWetCleaner.processStereo (ambL, ambR, dryRef);
 
             ambL = ambMicVoice.processSample (0, ambL);
@@ -1081,25 +1080,25 @@ public:
 
             if (cIdx != lastChamberIdx)
             {
-                if (cIdx == 0) // Chamber 1: Bright & Tight (Voces al frente / Pop)
+                if (cIdx == 0)
                 {
                     chamberInHpf.setHighPass (300.0f, 0.72f);
                     chamberInLpf.setLowPass  (11500.0f, 0.72f);
                     chamberVoicePeak.setPeak (4200.0f, 3.8f, 0.90f);
                 }
-                else if (cIdx == 1) // Chamber 3: Classic Lush (Capitol clásica)
+                else if (cIdx == 1)
                 {
                     chamberInHpf.setHighPass (140.0f, 0.72f);
                     chamberInLpf.setLowPass  (8200.0f, 0.78f);
                     chamberVoicePeak.setPeak (1650.0f, 2.2f, 0.85f);
                 }
-                else if (cIdx == 2) // Chamber 5: Dark & Cavernous (Oscura, honda y pesada)
+                else if (cIdx == 2)
                 {
                     chamberInHpf.setHighPass (85.0f, 0.70f);
                     chamberInLpf.setLowPass  (4800.0f, 0.84f);
                     chamberVoicePeak.setPeak (580.0f, 2.4f, 0.80f);
                 }
-                else // Chamber 8: Wide & Modulated (Ancha, densa y envolvente)
+                else
                 {
                     chamberInHpf.setHighPass (185.0f, 0.72f);
                     chamberInLpf.setLowPass  (10800.0f, 0.74f);
@@ -1115,12 +1114,11 @@ public:
                 { 26.3f, 33.7f, 41.9f, 49.9f, 60.7f, 72.7f, 85.3f, 99.1f }
             }};
 
-            // Geometría propia de rebotes tempranos de hormigón/yeso para cada una de las 4 cámaras
             static constexpr std::array<std::array<float, 4>, 4> chErMsL {{
-                {  9.7f, 15.3f, 21.1f, 28.9f }, // Chamber 1 (Tight)
-                { 14.3f, 21.7f, 31.1f, 41.9f }, // Chamber 3 (Classic)
-                { 19.3f, 29.1f, 41.7f, 54.3f }, // Chamber 5 (Cavernous)
-                { 12.1f, 24.7f, 33.9f, 47.3f }  // Chamber 8 (Wide)
+                {  9.7f, 15.3f, 21.1f, 28.9f },
+                { 14.3f, 21.7f, 31.1f, 41.9f },
+                { 19.3f, 29.1f, 41.7f, 54.3f },
+                { 12.1f, 24.7f, 33.9f, 47.3f }
             }};
             static constexpr std::array<std::array<float, 4>, 4> chErMsR {{
                 { 11.3f, 17.9f, 24.7f, 32.3f },
@@ -1155,7 +1153,7 @@ public:
             {
                 float spkMono = 0.5f * (chL[i] + chR[i]);
                 spkMono = chamberVoicePeak.processSample (0, chamberInLpf.processSample (0, chamberInHpf.processSample (0, spkMono)));
-                spkMono = std::tanh (spkMono * 1.12f) * 0.90f;
+                spkMono = AnalogDspFast::fastTanh (spkMono * 1.12f) * 0.90f;
 
                 chErBuf[chErWritePos] = spkMono;
 
@@ -1193,7 +1191,6 @@ public:
             float cL = chamberBoomDip.processSample (0, chamberSubHpf.processSample (0, sL[i]));
             float cR = chamberBoomDip.processSample (1, chamberSubHpf.processSample (1, sR[i]));
 
-            // Magia under the hood: limpieza dinámica en el retorno de la cámara
             chamberWetCleaner.processStereo (cL, cR, dryRef);
 
             if (deMudOn)

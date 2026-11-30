@@ -924,7 +924,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         "13. Vocal Tight Doubler (Haas L/R)",
         "14. Chorus Wide Loose (Organic Room)"
     }, 1);
-   const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
+    const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
     presetBox.onChange = [this]
     {
@@ -948,9 +948,20 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     hqModeBtn.onClick = [this] { updateHqModeButtonText(); };
     addAndMakeVisible (hqModeBtn);
 
-    tipsBtn.setClickingTogglesState (true);
-    tipsBtn.onClick = [this] { roomPad.setShowTipsOverlay (tipsBtn.getToggleState()); };
-    addAndMakeVisible (tipsBtn);
+    bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
+    bloomBtn.onClick = [this]
+    {
+        if (auto* param = audioProcessor.apvts.getParameter ("bloomMode"))
+        {
+            const int cur  = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load());
+            const int next = (cur + 1) % 3;
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (next)));
+            param->endChangeGesture();
+            bloomBtn.setBloomState (next);
+        }
+    };
+    addAndMakeVisible (bloomBtn);
 
     expandStageBtn.setClickingTogglesState (true);
     expandStageBtn.onClick = [this]
@@ -1139,9 +1150,16 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     compMixAtt    = std::make_unique<SliderAtt> (v, "compMix", compMixSlider);
     parAmtAtt     = std::make_unique<SliderAtt> (v, "parCompAmt", parAmtSlider);
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
+
+    startTimerHz (15);
 }
 
 BenBocazStudioProEditor::~BenBocazStudioProEditor() { setLookAndFeel (nullptr); }
+
+void BenBocazStudioProEditor::timerCallback()
+{
+    bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
+}
 
 void BenBocazStudioProEditor::updateHqModeButtonText()
 {
@@ -1554,8 +1572,8 @@ void BenBocazStudioProEditor::resized()
     snapCenterBtn.setBounds (362, 73, 106, 22);
     link34Btn.setBounds     (476, 73, 86,  22);
     centerSelBtn.setBounds  (570, 73, 92,  22);
-    hqModeBtn.setBounds     (896, 73, 132, 22);
-    tipsBtn.setBounds       (1038, 73, 74,  22);
+    hqModeBtn.setBounds     (818, 73, 132, 22);
+    bloomBtn.setBounds      (962, 71, 148, 26);
     expandStageBtn.setBounds(1120, 73, 110, 22);
 
     const bool showRacks = ! stageExpanded;

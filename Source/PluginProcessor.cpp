@@ -20,6 +20,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 4x HQ (OFF = Tracking 0ms)", true));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "bloomMode", "Bloom Mode", juce::StringArray { "OFF", "SUBTLE", "DEEP" }, 0));
 
     // Emulador de Micrófonos Vocales con Input y Output independientes
     p.push_back (std::make_unique<juce::AudioParameterBool> ("vocalModOn", "Vocal Mic Mod ON", false));
@@ -234,6 +236,7 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
     s.tubeCircuit    = static_cast<int> (apvts.getRawParameterValue ("eqTubeModel")->load());
     s.tubeDrive      = apvts.getRawParameterValue ("consoleDrive")->load();
     s.speakerBreakup = speakerBreakup;
+    s.bloomMode      = static_cast<int> (apvts.getRawParameterValue ("bloomMode")->load());
 
     consoleChain.processBlock (buffer, s);
 }

@@ -124,6 +124,7 @@ public:
 
         juce::Colour bgTop, bgBot, borderCol, textCol;
         juce::String labelText;
+        const juce::String dot = juce::String::charToString (0x00b7);
 
         if (state == 0)
         {
@@ -139,7 +140,7 @@ public:
             bgBot     = juce::Colour (0xff2c1f10);
             borderCol = juce::Colour (0xffd89b44);
             textCol   = juce::Colour (0xfff6cf88);
-            labelText = "Bloom \u00b7 Subtle";
+            labelText = "Bloom " + dot + " Subtle";
         }
         else
         {
@@ -147,7 +148,7 @@ public:
             bgBot     = juce::Colour (0xff52310f);
             borderCol = juce::Colour (0xffffc66d);
             textCol   = juce::Colour (0xfffff2d6);
-            labelText = "Bloom \u00b7 Deep";
+            labelText = "Bloom " + dot + " Deep";
         }
 
         juce::ColourGradient grad (bgTop, bounds.getX(), bounds.getY(),

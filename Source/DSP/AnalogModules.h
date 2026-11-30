@@ -311,7 +311,7 @@ public:
 
         fluxState[c] += fluxCoeff * (x - fluxState[c]);
         const float magDrive = fluxState[c] * (1.0f + d * 1.55f);
-        const float satFlux  = AnalogDspFast::fastTanh (magDrive) / (1.0f + d * 1.15f);
+        const float satFlux  = std::tanh (magDrive) / (1.0f + d * 1.15f);
         hystState[c] += hystCoeff * (satFlux - hystState[c]);
         const float coreFlux = 0.65f * satFlux + 0.35f * hystState[c];
         const float hystDiff = (x - fluxState[c]);
@@ -326,7 +326,7 @@ public:
             const float pre = 1.0f + d * 1.48f;
             const float xFed = (x + lows * (0.18f * d) + coreFlux * (0.20f * d) + hystDiff * (0.05f * d)) * pre;
             const float bias = 0.068f * d + 0.038f * d * sagEnv[c];
-            const float shaped = AnalogDspFast::fastTanh (xFed + bias) - AnalogDspFast::fastTanh (bias);
+            const float shaped = std::tanh (xFed + bias) - std::tanh (bias);
             const float ironLoss = shaped - highs * (0.07f * d);
             y = ironLoss / (1.0f + d * 1.44f);
         }
@@ -339,7 +339,7 @@ public:
 
             float shaped = 0.0f;
             if (xIn >= 0.0f)
-                shaped = AnalogDspFast::fastTanh (xIn * 1.10f) / 1.10f;
+                shaped = std::tanh (xIn * 1.10f) / 1.10f;
             else
                 shaped = (2.0f / juce::MathConstants<float>::pi) * std::atan (xIn * 0.92f) * 1.08f;
 
@@ -360,7 +360,7 @@ public:
         {
             const float pre = 1.0f + d * 0.80f;
             const float xIn = (x + hystDiff * (0.03f * d)) * pre;
-            const float shaped = 0.55f * AnalogDspFast::fastTanh (xIn)
+            const float shaped = 0.55f * std::tanh (xIn)
                                + 0.45f * (xIn / std::sqrt (1.0f + 0.28f * xIn * xIn));
             y = (shaped + highs * (0.04f * d)) / (1.0f + d * 0.76f);
         }
@@ -368,7 +368,7 @@ public:
         if (speakerBreakup)
         {
             const float spkIn = y * (1.18f + d * 0.40f) + coreFlux * 0.22f;
-            const float spkSat = AnalogDspFast::fastTanh (spkIn + 0.03f * d);
+            const float spkSat = std::tanh (spkIn + 0.03f * d);
             y = 0.72f * spkSat + 0.28f * y;
         }
 
@@ -1136,15 +1136,15 @@ public:
             {
                 const float g = 1.0f + grit * 1.35f;
                 const float norm = 1.0f / (1.0f + grit * 0.95f);
-                compL = AnalogDspFast::fastTanh (compL * g) * norm;
-                compR = AnalogDspFast::fastTanh (compR * g) * norm;
+                compL = std::tanh (compL * g) * norm;
+                compR = std::tanh (compR * g) * norm;
             }
             else
             {
                 const float bias = 0.04f * grit;
-                const float biasTanh = AnalogDspFast::fastTanh (bias);
-                compL = AnalogDspFast::fastTanh (compL + bias) - biasTanh;
-                compR = AnalogDspFast::fastTanh (compR + bias) - biasTanh;
+                const float biasTanh = std::tanh (bias);
+                compL = std::tanh (compL + bias) - biasTanh;
+                compR = std::tanh (compR + bias) - biasTanh;
             }
         }
 

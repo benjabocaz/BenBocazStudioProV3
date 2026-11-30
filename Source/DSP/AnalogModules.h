@@ -6,6 +6,16 @@
 #include <algorithm>
 #include <atomic>
 
+namespace AnalogDspFast
+{
+    inline float fastTanh (float x) noexcept
+    {
+        const float xc = std::clamp (x, -3.0f, 3.0f);
+        const float x2 = xc * xc;
+        return xc * (27.0f + x2) / (27.0f + 9.0f * x2);
+    }
+}
+
 //==============================================================================
 // Filtro Biquad Estéreo (compatibilidad con AcousticEngine y Processor)
 //==============================================================================
@@ -301,7 +311,7 @@ public:
 
         fluxState[c] += fluxCoeff * (x - fluxState[c]);
         const float magDrive = fluxState[c] * (1.0f + d * 1.55f);
-        const float satFlux  = std::tanh (magDrive) / (1.0f + d * 1.15f);
+        const float satFlux  = AnalogDspFast::fastTanh (magDrive) / (1.0f + d * 1.15f);
         hystState[c] += hystCoeff * (satFlux - hystState[c]);
         const float coreFlux = 0.65f * satFlux + 0.35f * hystState[c];
         const float hystDiff = (x - fluxState[c]);
@@ -316,7 +326,7 @@ public:
             const float pre = 1.0f + d * 1.48f;
             const float xFed = (x + lows * (0.18f * d) + coreFlux * (0.20f * d) + hystDiff * (0.05f * d)) * pre;
             const float bias = 0.068f * d + 0.038f * d * sagEnv[c];
-            const float shaped = std::tanh (xFed + bias) - std::tanh (bias);
+            const float shaped = AnalogDspFast::fastTanh (xFed + bias) - AnalogDspFast::fastTanh (bias);
             const float ironLoss = shaped - highs * (0.07f * d);
             y = ironLoss / (1.0f + d * 1.44f);
         }
@@ -329,7 +339,7 @@ public:
 
             float shaped = 0.0f;
             if (xIn >= 0.0f)
-                shaped = std::tanh (xIn * 1.10f) / 1.10f;
+                shaped = AnalogDspFast::fastTanh (xIn * 1.10f) / 1.10f;
             else
                 shaped = (2.0f / juce::MathConstants<float>::pi) * std::atan (xIn * 0.92f) * 1.08f;
 
@@ -339,7 +349,7 @@ public:
         {
             const float pre = 1.0f + d * 1.55f;
             const float maxSlew = juce::jmap (d, 0.0f, 1.0f, 1.15f, 0.40f);
-            const float slewLim = std::tanh (dx / maxSlew) * maxSlew;
+            const float slewLim = AnalogDspFast::fastTanh (dx / maxSlew) * maxSlew;
             const float xSlew = (x - dx) + slewLim;
 
             const float xFed = (xSlew - lows * (0.05f * d) + mids * (0.22f * d) + coreFlux * (0.15f * d)) * pre;
@@ -350,14 +360,15 @@ public:
         {
             const float pre = 1.0f + d * 0.80f;
             const float xIn = (x + hystDiff * (0.03f * d)) * pre;
-            const float shaped = 0.55f * std::tanh (xIn) + 0.45f * (xIn / std::sqrt (1.0f + 0.28f * xIn * xIn));
+            const float shaped = 0.55f * AnalogDspFast::fastTanh (xIn)
+                               + 0.45f * (xIn / std::sqrt (1.0f + 0.28f * xIn * xIn));
             y = (shaped + highs * (0.04f * d)) / (1.0f + d * 0.76f);
         }
 
         if (speakerBreakup)
         {
             const float spkIn = y * (1.18f + d * 0.40f) + coreFlux * 0.22f;
-            const float spkSat = std::tanh (spkIn + 0.03f * d);
+            const float spkSat = AnalogDspFast::fastTanh (spkIn + 0.03f * d);
             y = 0.72f * spkSat + 0.28f * y;
         }
 
@@ -536,7 +547,8 @@ public:
 
             const float satDrive = 1.08f + cabDrive * (isBassCab ? 0.95f : 1.35f);
             const float bias = (isBassCab ? 0.035f : 0.055f) * cabDrive;
-            float y = (std::tanh (x * satDrive + bias) - std::tanh (bias)) / (1.0f + cabDrive * 0.52f);
+            float y = (AnalogDspFast::fastTanh (x * satDrive + bias) - AnalogDspFast::fastTanh (bias))
+                      / (1.0f + cabDrive * 0.52f);
             y *= excursionComp;
 
             y = hpf[c].processSample (ch, y);
@@ -561,7 +573,7 @@ public:
             if (isBassCab)
             {
                 y *= 0.72f;
-                y = std::tanh (y * 0.92f) / 0.92f;
+                y = AnalogDspFast::fastTanh (y * 0.92f) / 0.92f;
             }
 
             return y;
@@ -732,7 +744,8 @@ public:
                     const float sag = 1.0f / (1.0f + lowEnv[c] * (0.35f + drive * 0.35f));
                     const float bias = 0.04f * (0.3f + drive);
                     const float g = (1.06f + drive * 0.55f) * sag;
-                    y = (std::tanh (x * g + bias) - std::tanh (bias)) / (1.0f + drive * 0.38f);
+                    y = (AnalogDspFast::fastTanh (x * g + bias) - AnalogDspFast::fastTanh (bias))
+                        / (1.0f + drive * 0.38f);
                 }
                 else if (model == 1)
                 {
@@ -744,7 +757,7 @@ public:
                 else
                 {
                     const float hornDrive = 1.12f + drive * 0.75f + highEnv[c] * 0.95f;
-                    const float satHighs = std::tanh (highs * hornDrive) / hornDrive;
+                    const float satHighs = AnalogDspFast::fastTanh (highs * hornDrive) / hornDrive;
                     const float lowsComp = highState[c] / (1.0f + lowEnv[c] * 0.42f);
                     y = lowsComp + satHighs;
                 }
@@ -908,7 +921,8 @@ public:
             const float postLow = low.processSample (ch, x);
             const float delta = postLow - preLow;
             const float k = 1.0f + lowInductorDrive * 1.15f;
-            const float satDelta = (std::tanh (delta * k + 0.018f * lowInductorDrive) - std::tanh (0.018f * lowInductorDrive)) / k;
+            const float bias = 0.018f * lowInductorDrive;
+            const float satDelta = (AnalogDspFast::fastTanh (delta * k + bias) - AnalogDspFast::fastTanh (bias)) / k;
             x = preLow + satDelta;
         }
         else
@@ -924,7 +938,8 @@ public:
             const float postMid = mid.processSample (ch, x);
             const float delta = postMid - preMid;
             const float k = 1.0f + midInductorDrive * 1.20f;
-            const float satDelta = (std::tanh (delta * k + 0.015f * midInductorDrive) - std::tanh (0.015f * midInductorDrive)) / k;
+            const float bias = 0.015f * midInductorDrive;
+            const float satDelta = (AnalogDspFast::fastTanh (delta * k + bias) - AnalogDspFast::fastTanh (bias)) / k;
             x = preMid + satDelta;
         }
         else
@@ -946,7 +961,7 @@ public:
             {
                 const float g = 1.0f + stageDrive * 0.65f;
                 const float bias = 0.025f * stageDrive;
-                warmLow = (std::tanh (lowPart * g + bias) - std::tanh (bias)) / g;
+                warmLow = (AnalogDspFast::fastTanh (lowPart * g + bias) - AnalogDspFast::fastTanh (bias)) / g;
             }
             else if (currentModel == 1)
             {
@@ -954,9 +969,9 @@ public:
                 const float bias = 0.032f * stageDrive;
                 const float xIn = lowPart * g + bias;
                 const float shaped = (xIn >= 0.0f)
-                    ? (std::tanh (xIn * 1.06f) / 1.06f)
+                    ? (AnalogDspFast::fastTanh (xIn * 1.06f) / 1.06f)
                     : ((2.0f / juce::MathConstants<float>::pi) * std::atan (xIn * 0.96f) * 1.04f);
-                warmLow = (shaped - std::tanh (bias * 1.06f) / 1.06f) / g;
+                warmLow = (shaped - AnalogDspFast::fastTanh (bias * 1.06f) / 1.06f) / g;
             }
             else if (currentModel == 2)
             {
@@ -1119,14 +1134,17 @@ public:
             const float grit = std::clamp (avgGr * 0.025f, 0.0f, 0.35f);
             if (model == 0 || model == 3)
             {
-                compL = std::tanh (compL * (1.0f + grit * 1.35f)) / (1.0f + grit * 0.95f);
-                compR = std::tanh (compR * (1.0f + grit * 1.35f)) / (1.0f + grit * 0.95f);
+                const float g = 1.0f + grit * 1.35f;
+                const float norm = 1.0f / (1.0f + grit * 0.95f);
+                compL = AnalogDspFast::fastTanh (compL * g) * norm;
+                compR = AnalogDspFast::fastTanh (compR * g) * norm;
             }
             else
             {
                 const float bias = 0.04f * grit;
-                compL = std::tanh (compL + bias) - std::tanh (bias);
-                compR = std::tanh (compR + bias) - std::tanh (bias);
+                const float biasTanh = AnalogDspFast::fastTanh (bias);
+                compL = AnalogDspFast::fastTanh (compL + bias) - biasTanh;
+                compR = AnalogDspFast::fastTanh (compR + bias) - biasTanh;
             }
         }
 
@@ -1145,8 +1163,9 @@ public:
         compL *= makeupLin;
         compR *= makeupLin;
 
-        inL = inL * (1.0f - wetMix) + compL * wetMix;
-        inR = inR * (1.0f - wetMix) + compR * wetMix;
+        const float dryMix = 1.0f - wetMix;
+        inL = inL * dryMix + compL * wetMix;
+        inR = inR * dryMix + compR * wetMix;
 
         const float m = std::max (grL, grR);
         if (m > frameMaxGr) frameMaxGr = m;
@@ -1412,10 +1431,12 @@ public:
     {
         if (buffer.getNumChannels() < 2) return;
 
-        const bool preampActive = (s.tubeDrive > 0.005f || s.speakerBreakup || s.tubeCircuit < 3);
-        const bool bloomActive  = s.hqOversampling ? bloom4x.isActive (s.bloomMode) : bloom1x.isActive (s.bloomMode);
-        const bool anyActive    = s.eqOn || s.compOn || s.parallelOn || preampActive || bloomActive;
-        if (! anyActive)
+        const bool preampActive   = (s.tubeDrive > 0.005f || s.speakerBreakup || s.tubeCircuit < 3);
+        const bool parallelActive = s.parallelOn && (s.parallelAmount > 0.001f);
+        const bool bloomActive    = s.hqOversampling ? bloom4x.isActive (s.bloomMode) : bloom1x.isActive (s.bloomMode);
+        const bool compBeforeEq   = (s.routingOrder == 1);
+
+        if (! (s.eqOn || s.compOn || parallelActive || preampActive || bloomActive))
         {
             activeGrDb.store (0.0f);
             return;
@@ -1440,7 +1461,7 @@ public:
                     R = pre.processSample (1, R, s.tubeCircuit, s.tubeDrive, s.speakerBreakup);
                 }
 
-                if (s.routingOrder == 1)
+                if (compBeforeEq)
                 {
                     if (s.compOn) mc.processStereoSample (L, R, s.compMix, maxMainGr);
                     if (s.eqOn)   { eq.processSample (0, L); eq.processSample (1, R); }
@@ -1451,16 +1472,16 @@ public:
                     if (s.compOn) mc.processStereoSample (L, R, s.compMix, maxMainGr);
                 }
 
-                if (s.parallelOn && s.parallelAmount > 0.001f)
+                if (parallelActive)
                 {
                     float pL = L;
                     float pR = R;
                     pc.processStereoSample (pL, pR, 1.0f, maxParGr);
-                    L = L + (pL - L) * s.parallelAmount;
-                    R = R + (pR - R) * s.parallelAmount;
+                    L += (pL - L) * s.parallelAmount;
+                    R += (pR - R) * s.parallelAmount;
                 }
 
-                if (bloom.isActive (s.bloomMode))
+                if (bloomActive)
                     bloom.processStereoSample (L, R, s.bloomMode);
 
                 ptrL[i] = L;

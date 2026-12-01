@@ -160,7 +160,6 @@ public:
 
         const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f;
         const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f;
-        const float astonBiasTanh = AnalogDspFast::fastTanh (0.028f);
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -172,6 +171,7 @@ public:
                 const auto c = static_cast<size_t> (ch);
                 float x = chPtrs[c][i] * inG;
 
+                // 1. De-voicing del micrófono real + cápsula destino
                 x = invLow.processSample  (ch, x);
                 x = invMid1.processSample (ch, x);
                 x = invMid2.processSample (ch, x);
@@ -182,6 +182,7 @@ public:
                 x = tgtMid2.processSample (ch, x);
                 x = tgtHigh.processSample (ch, x);
 
+                // 2. Emulación física de transientes
                 const float tSig = std::abs (transDetectHp.processSample (ch, x));
                 transFastEnv[c] += transFastCoeff * (tSig - transFastEnv[c]);
                 transSlowEnv[c] += transSlowCoeff * (tSig - transSlowEnv[c]);
@@ -198,12 +199,14 @@ public:
                     x *= tSoft;
                 }
 
+                // 3. Micro-dinámica natural de diafragma (limpia, sin saturación forzada)
                 const float absX = std::abs (x);
                 const float cCoeff = (absX > capEnv[c]) ? envAtkCoeff : envRelCoeff;
                 capEnv[c] += cCoeff * (absX - capEnv[c]);
-                const float capComp = 1.0f / (1.0f + capEnv[c] * (targetIdx == 1 ? 0.14f : 0.22f));
+                const float capComp = 1.0f / (1.0f + capEnv[c] * (targetIdx == 1 ? 0.10f : 0.16f));
                 x *= capComp;
 
+                // 4A. Control dinámico relativo de aspereza (2.6 - 5.6 kHz)
                 const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, x));
                 const float absHarsh  = std::abs (harshBand);
                 const float hCoeff    = (absHarsh > harshEnv[c]) ? harshAtkCoeff : harshRelCoeff;
@@ -214,6 +217,7 @@ public:
                 const float harshDuck   = std::clamp (harshOver * 2.2f, 0.0f, harshMaxDuck);
                 x -= harshBand * harshDuck;
 
+                // 4B. Control dinámico relativo de sibilancias (6.2 kHz+)
                 const float sibBand = sibDetectHp.processSample (ch, x);
                 const float absSib  = std::abs (sibBand);
                 const float sCoeff  = (absSib > sibEnv[c]) ? sibAtkCoeff : sibRelCoeff;
@@ -224,24 +228,8 @@ public:
                 const float sibDuck   = std::clamp (sibOver * 2.6f, 0.0f, sibMaxDuck);
                 x -= sibBand * sibDuck;
 
-                float y = x;
-                if (targetIdx == 0)
-                {
-                    const float sag = 1.0f / (1.0f + capEnv[c] * 0.26f);
-                    const float bias = 0.050f + 0.040f * capEnv[c];
-                    const float driven = x * (1.34f * sag) + bias;
-                    y = (AnalogDspFast::fastTanh (driven) - AnalogDspFast::fastTanh (bias)) * 0.82f;
-                }
-                else if (targetIdx == 1)
-                {
-                    const float driven = x * 1.06f;
-                    y = (driven / std::sqrt (1.0f + 0.12f * driven * driven)) * 0.95f;
-                }
-                else
-                {
-                    const float driven = x * 1.22f + 0.028f;
-                    y = (AnalogDspFast::fastTanh (driven) - astonBiasTanh) * 0.87f;
-                }
+                // 5. Etapa electrónica limpia de alto headroom (sin saturar voces en niveles normales)
+                const float y = x;
 
                 const float dc = y - dcIn[c] + dcCoeff * dcOut[c];
                 dcIn[c] = y;

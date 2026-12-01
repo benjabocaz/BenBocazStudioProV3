@@ -129,6 +129,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     return { p.begin(), p.end() };
 }
 
+void BenBocazStudioProProcessor::loadCustomIR (const juce::File& file)
+{
+    if (! file.existsAsFile()) return;
+    acousticEngine.loadCustomImpulseResponse (file);
+    apvts.state.setProperty ("customIRPath", file.getFullPathName(), nullptr);
+}
+
 void BenBocazStudioProProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate;
@@ -231,7 +238,6 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
 
 void BenBocazStudioProProcessor::processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn)
 {
-    // Solo colorea con Monitores/Gabinete cuando la Sala 3D está activa; si ROOM está OFF, Chamber recibe señal 100% limpia
     if (! roomOn) return;
     monitorVoicing.processBuffer (buffer);
     cabVoicing.processBuffer (buffer);
@@ -241,6 +247,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
 {
     if (! roomOn)
     {
+        acousticEngine.notifyRoomBypassed();
         // En modo Reverb (100% Wet), apagar Room no deja pasar señal seca (solo queda Chamber si está ON)
         if (modeIdx == 0)
             buffer.clear();
@@ -323,6 +330,8 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0) return;
+
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
@@ -342,15 +351,17 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (buffer.getNumChannels() >= 2)
     {
-        if (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples)
-            dryTapBuffer.setSize (2, numSamples, false, false, true);
-
         const int modeIdx  = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
         const int order    = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
         const bool roomOn  = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
         const bool phaseOk = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
         const int soloIdx  = soloStandIndex.load();
+        const bool chamberActive = (apvts.getRawParameterValue ("chamberOn")->load() >= 0.5f)
+                                   && (apvts.getRawParameterValue ("chamberMix")->load() > 0.001f);
         constexpr bool hasSpeaker = false;
+
+        if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
+            dryTapBuffer.setSize (2, numSamples, false, false, true);
 
         // Piso físico de Pre-Delay: garantiza que la Chamber jamás suene antes que 1: MAIN
         float extraPreDelayMs = 0.0f;
@@ -376,8 +387,11 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             processConsoleStage (buffer, hasSpeaker, hqMode);
             processSourceVoicingStage (buffer, roomOn);
 
-            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
-            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            if (chamberActive)
+            {
+                dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+                dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            }
 
             processRoomStage (buffer, modeIdx, roomOn);
             processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
@@ -387,8 +401,11 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             // 2: Room -> EQ-Comp-Ch | 3: Room -> Comp-EQ-Ch
             processSourceVoicingStage (buffer, roomOn);
 
-            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
-            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            if (chamberActive)
+            {
+                dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+                dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            }
 
             processRoomStage (buffer, modeIdx, roomOn);
             processConsoleStage (buffer, hasSpeaker, hqMode);
@@ -399,8 +416,11 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             // 4: Room/Ch -> Comp-EQ
             processSourceVoicingStage (buffer, roomOn);
 
-            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
-            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            if (chamberActive)
+            {
+                dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+                dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            }
 
             processRoomStage (buffer, modeIdx, roomOn);
             processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
@@ -433,7 +453,19 @@ void BenBocazStudioProProcessor::setStateInformation (const void* data, int size
 {
     std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
     if (xmlState && xmlState->hasTagName (apvts.state.getType()))
+    {
         apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
+
+        const juce::String irPath = apvts.state.getProperty ("customIRPath").toString();
+        if (irPath.isNotEmpty())
+        {
+            const juce::File irFile (irPath);
+            if (irFile.existsAsFile())
+                acousticEngine.loadCustomImpulseResponse (irFile);
+        }
+
+        updateFiltersAndChain (true);
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

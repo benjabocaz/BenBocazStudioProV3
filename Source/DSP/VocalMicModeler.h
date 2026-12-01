@@ -121,12 +121,11 @@ public:
         }
 
         // 3. DIFERENCIA FÍSICA DE TRANSIENTES (Inercia de bobina vs. diafragma)
-        // Valores positivos = despierta/acelera ataque; negativos = redondea suavemente
         static constexpr std::array<std::array<float, 3>, 4> transMatrix {{
             //  C-800G   TLM103   Aston
-            { -0.10f,   0.04f,  -0.14f }, // 0: Shure SM27 (condensador rápido)
-            {  0.25f,   0.36f,   0.14f }, // 1: Shure SM57 (bobina dinámica)
-            {  0.30f,   0.42f,   0.18f }, // 2: Shure SM7B (bobina dinámica pesada)
+            { -0.10f,   0.04f,  -0.14f }, // 0: Shure SM27
+            {  0.25f,   0.36f,   0.14f }, // 1: Shure SM57
+            {  0.30f,   0.42f,   0.18f }, // 2: Shure SM7B
             { -0.08f,   0.08f,  -0.12f }  // 3: Generic LDC
         }};
         transientAmount = transMatrix[static_cast<size_t> (sourceIdx)][static_cast<size_t> (targetIdx)];
@@ -142,8 +141,14 @@ public:
         const int numCh = std::min (2, buffer.getNumChannels());
         const int numSamples = buffer.getNumSamples();
 
+        float* chPtrs[2] {
+            numCh > 0 ? buffer.getWritePointer (0) : nullptr,
+            numCh > 1 ? buffer.getWritePointer (1) : nullptr
+        };
+
         const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f;
         const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f;
+        const float astonBiasTanh = AnalogDspFast::fastTanh (0.028f);
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -153,7 +158,7 @@ public:
             for (int ch = 0; ch < numCh; ++ch)
             {
                 const auto c = static_cast<size_t> (ch);
-                float x = buffer.getSample (ch, i) * inG;
+                float x = chPtrs[c][i] * inG;
 
                 // 1. De-voicing del micrófono real + cápsula destino
                 x = invLow.processSample  (ch, x);
@@ -219,18 +224,17 @@ public:
                     const float sag = 1.0f / (1.0f + capEnv[c] * 0.26f);
                     const float bias = 0.050f + 0.040f * capEnv[c];
                     const float driven = x * (1.34f * sag) + bias;
-                    y = (std::tanh (driven) - std::tanh (bias)) * 0.82f;
+                    y = (AnalogDspFast::fastTanh (driven) - AnalogDspFast::fastTanh (bias)) * 0.82f;
                 }
-                else if (targetIdx == 1) // Neumann TLM 103: FET sin transformador (ultralimpio y rápido)
+                else if (targetIdx == 1) // Neumann TLM 103: FET sin transformador
                 {
                     const float driven = x * 1.06f;
                     y = (driven / std::sqrt (1.0f + 0.12f * driven * driven)) * 0.95f;
                 }
                 else // Aston Origin: Clase A discreto con calidez sutil
                 {
-                    const float bias = 0.028f;
-                    const float driven = x * 1.22f + bias;
-                    y = (std::tanh (driven) - std::tanh (bias)) * 0.87f;
+                    const float driven = x * 1.22f + 0.028f;
+                    y = (AnalogDspFast::fastTanh (driven) - astonBiasTanh) * 0.87f;
                 }
 
                 // DC Blocker transparente
@@ -238,7 +242,7 @@ public:
                 dcIn[c] = y;
                 dcOut[c] = dc;
 
-                buffer.setSample (ch, i, dc * outG);
+                chPtrs[c][i] = dc * outG;
             }
         }
     }

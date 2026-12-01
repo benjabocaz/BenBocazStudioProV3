@@ -1132,11 +1132,11 @@ public:
             kneeDb = 6.5f; isFeedback = true; isOpto = true; isVariMu = false;
             makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.27f * extremeTaper, 0.0f, 7.6f);
         }
-        else if (compType == 2) // Mastering (Vari-Mu Tube)
+        else if (compType == 2) // Mastering (Vari-Mu Tube — Feedback auténtico)
         {
             ratio = 2.2f; attackMs = 9.5f; relFastMs = 140.0f; relSlowMs = 400.0f;
-            kneeDb = 8.5f; isFeedback = false; isOpto = true; isVariMu = true;
-            makeupDb = std::clamp ((-thresholdDb - 9.0f) * 0.30f * extremeTaper, 0.0f, 8.2f);
+            kneeDb = 8.5f; isFeedback = true; isOpto = true; isVariMu = true;
+            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.32f * extremeTaper, 0.0f, 9.2f);
         }
         else // 3: Parallel Crush
         {

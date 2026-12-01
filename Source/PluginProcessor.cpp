@@ -16,7 +16,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "mode", "Mode", juce::StringArray { "Reverb", "Re-Mic" }, 1));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "chainOrder", "Routing", juce::StringArray { "EQ -> Comp -> Chamber", "Comp -> EQ -> Chamber", "Chamber -> Comp -> EQ" }, 0));
+        "chainOrder", "Routing", juce::StringArray {
+            "EQ -> Comp -> Room/Ch",
+            "Comp -> EQ -> Room/Ch",
+            "Room -> EQ -> Comp -> Ch",
+            "Room -> Comp -> EQ -> Ch",
+            "Room/Ch -> Comp -> EQ"
+        }, 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 4x HQ (OFF = Tracking 0ms)", true));
@@ -32,8 +38,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalInGain",  "Mic Mod Input (dB)",  -18.0f, 18.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalOutGain", "Mic Mod Output (dB)", -18.0f, 18.0f, 0.0f));
 
-    // Sala Rústica independiente, 7 Fuentes, Estéreo y AIR / TAIL
+    // Sala Rústica independiente, 7 Fuentes, Estéreo, DE-MUD y AIR / TAIL
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomOn", "Room Stage Power", true));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Room De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Main Mic Stereo", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("pairSpread", "Room Pair Width", 0.0f, 1.5f, 1.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.35f));
@@ -100,10 +107,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
         "eqHighFreq", "High Freq", juce::StringArray { "10 kHz", "12 kHz", "16 kHz" }, 1));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHigh", "High (dB)", -12.0f, 12.0f, 0.0f));
 
-    // Compresor Principal + Compresor Paralelo Dedicado
+    // Compresor Principal (con 4to modo OTT) + Compresor Paralelo Dedicado
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compOn", "Compressor Power", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "compType", "Comp Model", juce::StringArray { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, 0));
+        "compType", "Comp Model", juce::StringArray {
+            "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)", "OTT (3-Band)"
+        }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compThresh", "Threshold (dB)", -40.0f, 0.0f, -16.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compMix", "Comp Mix", 0.0f, 1.0f, 1.0f));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compScLink", "SC Stereo Link", true));
@@ -131,6 +140,7 @@ void BenBocazStudioProProcessor::prepareToPlay (double sampleRate, int samplesPe
     consoleChain.prepare (sampleRate, samplesPerBlock);
     acousticEngine.prepare (sampleRate, samplesPerBlock);
     chamberScratch.setSize (2, std::max (1, samplesPerBlock));
+    dryTapBuffer.setSize   (2, std::max (1, samplesPerBlock));
 
     smoothedOutGain.reset (sampleRate, 0.020);
     smoothedOutGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("outputGain")->load()));
@@ -219,6 +229,51 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
     }
 }
 
+void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx)
+{
+    const bool roomOn = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
+
+    if (! roomOn)
+    {
+        // En modo Reverb (100% Wet), apagar Room no deja pasar señal seca (solo queda Chamber si está ON)
+        if (modeIdx == 0)
+            buffer.clear();
+        return;
+    }
+
+    const int sourceIdx = static_cast<int> (apvts.getRawParameterValue ("source")->load());
+    const bool parOn    = apvts.getRawParameterValue ("parCompOn")->load() >= 0.5f;
+    const int parRoute  = static_cast<int> (apvts.getRawParameterValue ("parCompRoute")->load());
+    const float parAmt  = apvts.getRawParameterValue ("parCompAmt")->load();
+
+    monitorVoicing.processBuffer (buffer);
+    cabVoicing.processBuffer (buffer);
+
+    MultiMicRoomConfig cfg;
+    cfg.modeIdx           = modeIdx;
+    cfg.sourceIdx         = sourceIdx;
+    cfg.roomIdx           = static_cast<int> (apvts.getRawParameterValue ("room")->load());
+    cfg.wallsLive         = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
+    cfg.phaseSafe         = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
+    cfg.phaseInvert       = apvts.getRawParameterValue ("phaseInvert")->load() >= 0.5f;
+    cfg.mainStereo        = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
+    cfg.deMudOn           = apvts.getRawParameterValue ("roomDeMud")->load() >= 0.5f;
+    cfg.soloStandIdx      = soloStandIndex.load();
+    cfg.pairSpread        = apvts.getRawParameterValue ("pairSpread")->load();
+    cfg.roomAirTail       = apvts.getRawParameterValue ("roomAirTail")->load();
+    cfg.roomParallelCrush = parOn && (parRoute == 1);
+    cfg.roomParallelAmt   = parAmt;
+
+    cfg.micX    = { apvts.getRawParameterValue ("mic1X")->load(), apvts.getRawParameterValue ("mic2X")->load(),
+                    apvts.getRawParameterValue ("mic3X")->load(), apvts.getRawParameterValue ("mic4X")->load() };
+    cfg.micY    = { apvts.getRawParameterValue ("mic1Y")->load(), apvts.getRawParameterValue ("mic2Y")->load(),
+                    apvts.getRawParameterValue ("mic3Y")->load(), apvts.getRawParameterValue ("mic4Y")->load() };
+    cfg.micGain = { apvts.getRawParameterValue ("mic1Gain")->load(), apvts.getRawParameterValue ("mic2Gain")->load(),
+                    apvts.getRawParameterValue ("mic3Gain")->load(), apvts.getRawParameterValue ("mic4Gain")->load() };
+
+    acousticEngine.processMultiMicRoom (buffer, cfg);
+}
+
 void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& buffer, bool speakerBreakup, bool hqMode)
 {
     const int order     = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
@@ -227,7 +282,8 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
 
     OversampledConsoleChain::ChainSettings s;
     s.hqOversampling = hqMode;
-    s.routingOrder   = (order == 1 || order == 2) ? 1 : 0;
+    // 0: EQ->Comp->Room/Ch | 1: Comp->EQ->Room/Ch | 2: Room->EQ->Comp->Ch | 3: Room->Comp->EQ->Ch | 4: Room/Ch->Comp->EQ
+    s.routingOrder   = (order == 1 || order == 3 || order == 4) ? 1 : 0;
     s.eqOn           = apvts.getRawParameterValue ("eqOn")->load() >= 0.5f;
     s.compOn         = apvts.getRawParameterValue ("compOn")->load() >= 0.5f;
     s.compMix        = apvts.getRawParameterValue ("compMix")->load();
@@ -241,7 +297,8 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
     consoleChain.processBlock (buffer, s);
 }
 
-void BenBocazStudioProProcessor::processChamberStage (juce::AudioBuffer<float>& buffer)
+void BenBocazStudioProProcessor::processChamberStage (const juce::AudioBuffer<float>& feedBuffer,
+                                                      juce::AudioBuffer<float>& outputBuffer)
 {
     const bool enabled  = apvts.getRawParameterValue ("chamberOn")->load() >= 0.5f;
     const int chType    = static_cast<int> (apvts.getRawParameterValue ("chamberType")->load());
@@ -253,7 +310,7 @@ void BenBocazStudioProProcessor::processChamberStage (juce::AudioBuffer<float>& 
     const int parRoute  = static_cast<int> (apvts.getRawParameterValue ("parCompRoute")->load());
     const float parAmt  = apvts.getRawParameterValue ("parCompAmt")->load();
 
-    acousticEngine.processChamber (buffer, chamberScratch, enabled, chType, chMix, chDec, chPre, chWid,
+    acousticEngine.processChamber (feedBuffer, outputBuffer, chamberScratch, enabled, chType, chMix, chDec, chPre, chWid,
                                    false, parOn && (parRoute == 2), parAmt);
 }
 
@@ -261,8 +318,9 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 {
     juce::ScopedNoDenormals noDenormals;
 
+    const int numSamples = buffer.getNumSamples();
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
-        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+        buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
     const bool hqMode = apvts.getRawParameterValue ("hqMode")->load() >= 0.5f;
     if (hqMode != lastHqMode)
@@ -278,62 +336,53 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const float vocalOut  = apvts.getRawParameterValue ("vocalOutGain")->load();
     vocalMicModeler.process (buffer, vocalModOn, vocalIn, vocalOut);
 
-    const bool roomOn   = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
-    const int sourceIdx = static_cast<int> (apvts.getRawParameterValue ("source")->load());
-    const bool parOn    = apvts.getRawParameterValue ("parCompOn")->load() >= 0.5f;
-    const int parRoute  = static_cast<int> (apvts.getRawParameterValue ("parCompRoute")->load());
-    const float parAmt  = apvts.getRawParameterValue ("parCompAmt")->load();
-
-    if (roomOn)
+    if (buffer.getNumChannels() >= 2)
     {
-        monitorVoicing.processBuffer (buffer);
-        cabVoicing.processBuffer (buffer);
+        if (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples)
+            dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        MultiMicRoomConfig cfg;
-        cfg.modeIdx           = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-        cfg.sourceIdx         = sourceIdx;
-        cfg.roomIdx           = static_cast<int> (apvts.getRawParameterValue ("room")->load());
-        cfg.wallsLive         = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
-        cfg.phaseSafe         = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
-        cfg.phaseInvert       = apvts.getRawParameterValue ("phaseInvert")->load() >= 0.5f;
-        cfg.mainStereo        = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
-        cfg.deMudOn           = false;
-        cfg.soloStandIdx      = soloStandIndex.load();
-        cfg.pairSpread        = apvts.getRawParameterValue ("pairSpread")->load();
-        cfg.roomAirTail       = apvts.getRawParameterValue ("roomAirTail")->load();
-        cfg.roomParallelCrush = parOn && (parRoute == 1);
-        cfg.roomParallelAmt   = parAmt;
+        const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+        const int order   = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
+        constexpr bool hasSpeaker = false;
 
-        cfg.micX    = { apvts.getRawParameterValue ("mic1X")->load(), apvts.getRawParameterValue ("mic2X")->load(),
-                        apvts.getRawParameterValue ("mic3X")->load(), apvts.getRawParameterValue ("mic4X")->load() };
-        cfg.micY    = { apvts.getRawParameterValue ("mic1Y")->load(), apvts.getRawParameterValue ("mic2Y")->load(),
-                        apvts.getRawParameterValue ("mic3Y")->load(), apvts.getRawParameterValue ("mic4Y")->load() };
-        cfg.micGain = { apvts.getRawParameterValue ("mic1Gain")->load(), apvts.getRawParameterValue ("mic2Gain")->load(),
-                        apvts.getRawParameterValue ("mic3Gain")->load(), apvts.getRawParameterValue ("mic4Gain")->load() };
+        if (order == 0 || order == 1)
+        {
+            // 0: EQ -> Comp -> Room/Ch | 1: Comp -> EQ -> Room/Ch (Consola primero, Room y Chamber en paralelo)
+            processConsoleStage (buffer, hasSpeaker, hqMode);
+            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
 
-        acousticEngine.processMultiMicRoom (buffer, cfg);
-    }
+            processRoomStage (buffer, modeIdx);
+            processChamberStage (dryTapBuffer, buffer);
+        }
+        else if (order == 2 || order == 3)
+        {
+            // 2: Room -> EQ -> Comp -> Ch | 3: Room -> Comp -> EQ -> Ch (Chamber alimentada limpia pre-sala)
+            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
 
-    // Tanto los amplis (4,5,6) como los monitores (3) ya procesan su física pre-sala
-    const bool hasSpeaker = false;
-    const int order = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
-    if (order == 2)
-    {
-        processChamberStage (buffer);
-        processConsoleStage (buffer, hasSpeaker, hqMode);
-    }
-    else
-    {
-        processConsoleStage (buffer, hasSpeaker, hqMode);
-        processChamberStage (buffer);
+            processRoomStage (buffer, modeIdx);
+            processConsoleStage (buffer, hasSpeaker, hqMode);
+            processChamberStage (dryTapBuffer, buffer);
+        }
+        else
+        {
+            // 4: Room/Ch -> Comp -> EQ (Room y Chamber en paralelo hacia Comp -> EQ)
+            dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+            dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+
+            processRoomStage (buffer, modeIdx);
+            processChamberStage (dryTapBuffer, buffer);
+            processConsoleStage (buffer, hasSpeaker, hqMode);
+        }
     }
 
     const float targetOutGain = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("outputGain")->load());
     smoothedOutGain.setTargetValue (targetOutGain);
-    smoothedOutGain.applyGain (buffer, buffer.getNumSamples());
+    smoothedOutGain.applyGain (buffer, numSamples);
 
-    const float rms = 0.5f * (buffer.getRMSLevel (0, 0, buffer.getNumSamples())
-                            + (buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, buffer.getNumSamples()) : 0.0f));
+    const float rms = 0.5f * (buffer.getRMSLevel (0, 0, numSamples)
+                            + (buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, numSamples) : 0.0f));
     outputVuDb.store (juce::Decibels::gainToDecibels (rms + 1e-6f));
 }
 

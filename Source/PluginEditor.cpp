@@ -250,12 +250,59 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Studio4MicStagePad (Repintado inteligente por cambios: 0% CPU/GPU en reposo)
+// Studio4MicStagePad (Repintado inteligente por cambios + Gestos AU para Logic)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
     : processor (proc), apvts (proc.apvts)
 {
     startTimerHz (24);
+}
+
+Studio4MicStagePad::~Studio4MicStagePad()
+{
+    endDragGesture();
+}
+
+void Studio4MicStagePad::beginDragGesture (int standIdx)
+{
+    endDragGesture();
+
+    dragGestureStand  = std::clamp (standIdx, 0, 3);
+    dragGestureLinked = linkAirDecca && (dragGestureStand == 2 || dragGestureStand == 3);
+    dragGestureActive = true;
+
+    const juce::String pfx = "mic" + juce::String (dragGestureStand + 1);
+    if (auto* pX = apvts.getParameter (pfx + "X")) pX->beginChangeGesture();
+    if (auto* pY = apvts.getParameter (pfx + "Y")) pY->beginChangeGesture();
+
+    if (dragGestureLinked)
+    {
+        const int partner = (dragGestureStand == 2) ? 3 : 2;
+        const juce::String partnerPfx = "mic" + juce::String (partner + 1);
+        if (auto* ppX = apvts.getParameter (partnerPfx + "X")) ppX->beginChangeGesture();
+        if (auto* ppY = apvts.getParameter (partnerPfx + "Y")) ppY->beginChangeGesture();
+    }
+}
+
+void Studio4MicStagePad::endDragGesture()
+{
+    if (! dragGestureActive) return;
+
+    const juce::String pfx = "mic" + juce::String (dragGestureStand + 1);
+    if (auto* pX = apvts.getParameter (pfx + "X")) pX->endChangeGesture();
+    if (auto* pY = apvts.getParameter (pfx + "Y")) pY->endChangeGesture();
+
+    if (dragGestureLinked)
+    {
+        const int partner = (dragGestureStand == 2) ? 3 : 2;
+        const juce::String partnerPfx = "mic" + juce::String (partner + 1);
+        if (auto* ppX = apvts.getParameter (partnerPfx + "X")) ppX->endChangeGesture();
+        if (auto* ppY = apvts.getParameter (partnerPfx + "Y")) ppY->endChangeGesture();
+    }
+
+    dragGestureActive = false;
+    dragGestureStand  = -1;
+    dragGestureLinked = false;
 }
 
 Studio4MicStagePad::VisualSnapshot Studio4MicStagePad::captureSnapshot() const
@@ -347,7 +394,11 @@ void Studio4MicStagePad::centerStand (int idx)
 {
     const juce::String pfx = "mic" + juce::String (std::clamp (idx, 0, 3) + 1);
     if (auto* pX = apvts.getParameter (pfx + "X"))
+    {
+        pX->beginChangeGesture();
         pX->setValueNotifyingHost (0.5f);
+        pX->endChangeGesture();
+    }
 }
 
 juce::Point<float> Studio4MicStagePad::getStandBasePos (int idx, juce::Rectangle<float> area) const
@@ -401,9 +452,13 @@ juce::Rectangle<float> Studio4MicStagePad::getStandTagRect (int idx, juce::Recta
 int Studio4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const
 {
     const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    const int rawSoloIdx = processor.getSoloStand();
+    const int effectiveSolo = (modeIdx == 0 && rawSoloIdx == 0) ? -1 : rawSoloIdx;
+
     auto isStandVisible = [&] (int i)
     {
         if (modeIdx == 0 && i == 0) return false;
+        if (effectiveSolo >= 0 && effectiveSolo != i) return false;
         return apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load() > 0.005f;
     };
 
@@ -869,8 +924,11 @@ void Studio4MicStagePad::mouseDown (const juce::MouseEvent& e)
     auto area = getLocalBounds().toFloat().reduced (2.0f);
     float dist = 0.0f;
     const int target = findTargetStand (e.position, area, dist, true);
+    if (dist >= 1e8f) return; // Escenario sin atriles visibles: no mover atriles ocultos
+
     setSelectedStand (target);
     isDragging = true;
+    beginDragGesture (selectedStand);
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
 
     const auto currentBase = getStandBasePos (selectedStand, area);
@@ -906,6 +964,7 @@ void Studio4MicStagePad::mouseDrag (const juce::MouseEvent& e)
 void Studio4MicStagePad::mouseUp (const juce::MouseEvent& e)
 {
     isDragging = false;
+    endDragGesture();
     mouseMove (e);
 }
 
@@ -1067,7 +1126,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     loadIRBtn.onClick = [this] { openIRFileChooser(); };
     addAndMakeVisible (loadIRBtn);
 
-    irNameLbl.setText (audioProcessor.getLoadedIRName(), juce::dontSendNotification);
+    lastIrName = audioProcessor.getLoadedIRName();
+    irNameLbl.setText (lastIrName, juce::dontSendNotification);
     irNameLbl.setJustificationType (juce::Justification::centredLeft);
     irNameLbl.setColour (juce::Label::textColourId, juce::Colour (0xffc9b99e));
     irNameLbl.setFont (juce::Font (juce::FontOptions (9.5f)));
@@ -1104,9 +1164,32 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupStandKnob (mic4GainSlider, mic4SelBtn, "4: FAR R",     3);
     updateSelectedStandButtonsUI (0);
 
-    auto syncFarGain = [this] (int srcStand, int dstStand, juce::Slider& dstSlider)
+    // Enlace limpio de FAR L y FAR R: solo actúa en arrastre manual y respeta gestos AU de Logic
+    auto beginFarLink = [this] (int standIdx, int partnerIdx)
     {
-        if (syncingFarGains || ! link34Btn.getToggleState()) return;
+        roomPad.setSelectedStand (standIdx);
+        endLinkedFarGesture();
+        if (link34Btn.getToggleState())
+        {
+            const juce::String dstId = "mic" + juce::String (partnerIdx + 1) + "Gain";
+            if (auto* pDst = audioProcessor.apvts.getParameter (dstId))
+            {
+                pDst->beginChangeGesture();
+                linkedFarPartnerIdx = partnerIdx;
+            }
+        }
+    };
+
+    mic3GainSlider.onDragStart = [beginFarLink] { beginFarLink (2, 3); };
+    mic4GainSlider.onDragStart = [beginFarLink] { beginFarLink (3, 2); };
+    mic3GainSlider.onDragEnd   = [this] { endLinkedFarGesture(); };
+    mic4GainSlider.onDragEnd   = [this] { endLinkedFarGesture(); };
+
+    auto syncFarGain = [this] (int srcStand, int dstStand, juce::Slider& srcSlider, juce::Slider& dstSlider)
+    {
+        if (syncingFarGains || isApplyingPreset || ! link34Btn.getToggleState() || ! srcSlider.isMouseButtonDown())
+            return;
+
         syncingFarGains = true;
         const juce::String srcId = "mic" + juce::String (srcStand + 1) + "Gain";
         const juce::String dstId = "mic" + juce::String (dstStand + 1) + "Gain";
@@ -1122,8 +1205,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         syncingFarGains = false;
     };
 
-    mic3GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (2, 3, mic4GainSlider); };
-    mic4GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (3, 2, mic3GainSlider); };
+    mic3GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (2, 3, mic3GainSlider, mic4GainSlider); };
+    mic4GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (3, 2, mic4GainSlider, mic3GainSlider); };
 
     setupKnob (pairWidthSlider,  pairWidthLbl,  "PAIR WIDE");
     setupKnob (deccaWidthSlider, deccaWidthLbl, "AIR / TAIL");
@@ -1175,12 +1258,28 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     compAtt       = std::make_unique<ComboAtt> (v, "compType", compBox);
     parRouteAtt   = std::make_unique<ComboAtt> (v, "parCompRoute", parRouteBox);
 
+    // Solo ajusta MAIN STEREO cuando el usuario elige manualmente en el menú (no en presets ni automatización)
+    sourceBox.onUserPopupOpened = [this]
+    {
+        sourcePopupWasActive = true;
+        sourceGraceTicks = 4;
+    };
+
     sourceBox.onChange = [this]
     {
-        const int srcIdx = sourceBox.getSelectedItemIndex();
-        const bool isMonoSource = (srcIdx == 0 || srcIdx == 4 || srcIdx == 6);
-        if (auto* pMainSt = audioProcessor.apvts.getParameter ("mainStereo"))
-            pMainSt->setValueNotifyingHost (isMonoSource ? 0.0f : 1.0f);
+        if (! isApplyingPreset && (sourceBox.isPopupActive() || sourcePopupWasActive))
+        {
+            sourcePopupWasActive = false;
+            sourceGraceTicks = 0;
+            const int srcIdx = sourceBox.getSelectedItemIndex();
+            const bool isMonoSource = (srcIdx == 0 || srcIdx == 4 || srcIdx == 6);
+            if (auto* pMainSt = audioProcessor.apvts.getParameter ("mainStereo"))
+            {
+                pMainSt->beginChangeGesture();
+                pMainSt->setValueNotifyingHost (isMonoSource ? 0.0f : 1.0f);
+                pMainSt->endChangeGesture();
+            }
+        }
         roomPad.repaint();
     };
 
@@ -1206,15 +1305,41 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     parAmtAtt     = std::make_unique<SliderAtt> (v, "parCompAmt", parAmtSlider);
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
+    updateSoloButtonsUI();
     updateModeVisuals (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load()));
     startTimerHz (15);
 }
 
-BenBocazStudioProEditor::~BenBocazStudioProEditor() { setLookAndFeel (nullptr); }
+BenBocazStudioProEditor::~BenBocazStudioProEditor()
+{
+    endLinkedFarGesture();
+    setLookAndFeel (nullptr);
+}
+
+void BenBocazStudioProEditor::endLinkedFarGesture()
+{
+    if (linkedFarPartnerIdx < 0) return;
+
+    const juce::String dstId = "mic" + juce::String (linkedFarPartnerIdx + 1) + "Gain";
+    if (auto* pDst = audioProcessor.apvts.getParameter (dstId))
+        pDst->endChangeGesture();
+    linkedFarPartnerIdx = -1;
+}
 
 void BenBocazStudioProEditor::timerCallback()
 {
     bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
+
+    if (sourceBox.isPopupActive())
+    {
+        sourcePopupWasActive = true;
+        sourceGraceTicks = 4;
+    }
+    else if (sourceGraceTicks > 0)
+    {
+        if (--sourceGraceTicks == 0)
+            sourcePopupWasActive = false;
+    }
 
     const bool hqState = hqModeBtn.getToggleState();
     if (hqState != lastHqBtnState)
@@ -1223,6 +1348,13 @@ void BenBocazStudioProEditor::timerCallback()
     const int modeIdx = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load());
     if (modeIdx != lastModeIdx)
         updateModeVisuals (modeIdx);
+
+    const auto curIrName = audioProcessor.getLoadedIRName();
+    if (curIrName != lastIrName)
+    {
+        lastIrName = curIrName;
+        irNameLbl.setText (lastIrName, juce::dontSendNotification);
+    }
 }
 
 void BenBocazStudioProEditor::updateHqModeButtonText()
@@ -1242,8 +1374,21 @@ void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
     solo1Btn.setAlpha (mainAlpha);
     mainStereoBtn.setAlpha (mainAlpha);
 
-    if (isReverb && roomPad.getSelectedStand() == 0)
-        roomPad.setSelectedStand (1);
+    mic1SelBtn.setEnabled (! isReverb);
+    mic1GainSlider.setEnabled (! isReverb);
+    solo1Btn.setEnabled (! isReverb);
+    mainStereoBtn.setEnabled (! isReverb);
+
+    if (isReverb)
+    {
+        if (audioProcessor.getSoloStand() == 0)
+        {
+            audioProcessor.setSoloStand (-1);
+            updateSoloButtonsUI();
+        }
+        if (roomPad.getSelectedStand() == 0)
+            roomPad.setSelectedStand (1);
+    }
 }
 
 void BenBocazStudioProEditor::updateSoloButtonsUI()
@@ -1265,6 +1410,10 @@ void BenBocazStudioProEditor::updateSelectedStandButtonsUI (int selIdx)
 
 void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 {
+    const juce::ScopedValueSetter<bool> presetGuard (isApplyingPreset, true);
+    sourcePopupWasActive = false;
+    sourceGraceTicks = 0;
+
     auto setParam = [this] (const juce::String& id, float plainVal)
     {
         if (auto* param = audioProcessor.apvts.getParameter (id))
@@ -1294,14 +1443,17 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("phaseAlign", 1.0f);
     setParam ("phaseInvert", 0.0f);
     setParam ("mainStereo", 0.0f);
+    setParam ("monitorType", 0.0f);
     setParam ("pairSpread", 1.0f);
     setParam ("roomAirTail", 0.35f);
+    setParam ("chamberType", 1.0f);
     setParam ("chamberMix", 0.20f);
     setParam ("chamberDecay", 0.72f);
     setParam ("chamberPreDelay", 22.0f);
     setParam ("chamberWidth", 1.0f);
     setParam ("parCompOn", 0.0f);
     setParam ("parCompAmt", 0.35f);
+    setParam ("parCompRoute", 1.0f);
     setParam ("eqOn", 1.0f);
     setParam ("eqHpf", 20.0f);
     setParam ("eqLowFreq", 1.0f);  setParam ("eqLow", 0.0f);
@@ -1459,6 +1611,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         default: break;
     }
+
+    const int finalSrc = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("source")->load());
+    sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
 }
 
 void BenBocazStudioProEditor::loadEmbeddedImages()
@@ -1530,7 +1685,8 @@ void BenBocazStudioProEditor::openIRFileChooser()
         if (file.existsAsFile())
         {
             audioProcessor.loadCustomIR (file);
-            irNameLbl.setText (audioProcessor.getLoadedIRName(), juce::dontSendNotification);
+            lastIrName = audioProcessor.getLoadedIRName();
+            irNameLbl.setText (lastIrName, juce::dontSendNotification);
             chamberBox.setSelectedItemIndex (4, juce::sendNotification);
         }
     });

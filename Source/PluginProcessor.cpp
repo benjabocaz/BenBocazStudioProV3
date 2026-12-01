@@ -17,11 +17,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
         "mode", "Mode", juce::StringArray { "Reverb", "Re-Mic" }, 1));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "chainOrder", "Routing", juce::StringArray {
-            "EQ -> Comp -> Room/Ch",
-            "Comp -> EQ -> Room/Ch",
-            "Room -> EQ -> Comp -> Ch",
-            "Room -> Comp -> EQ -> Ch",
-            "Room/Ch -> Comp -> EQ"
+            "EQ-Comp -> Room/Ch",
+            "Comp-EQ -> Room/Ch",
+            "Room -> EQ-Comp-Ch",
+            "Room -> Comp-EQ-Ch",
+            "Room/Ch -> Comp-EQ"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
@@ -229,10 +229,16 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
     }
 }
 
-void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx)
+void BenBocazStudioProProcessor::processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn)
 {
-    const bool roomOn = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
+    // Solo colorea con Monitores/Gabinete cuando la Sala 3D está activa; si ROOM está OFF, Chamber recibe señal 100% limpia
+    if (! roomOn) return;
+    monitorVoicing.processBuffer (buffer);
+    cabVoicing.processBuffer (buffer);
+}
 
+void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn)
+{
     if (! roomOn)
     {
         // En modo Reverb (100% Wet), apagar Room no deja pasar señal seca (solo queda Chamber si está ON)
@@ -245,9 +251,6 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     const bool parOn    = apvts.getRawParameterValue ("parCompOn")->load() >= 0.5f;
     const int parRoute  = static_cast<int> (apvts.getRawParameterValue ("parCompRoute")->load());
     const float parAmt  = apvts.getRawParameterValue ("parCompAmt")->load();
-
-    monitorVoicing.processBuffer (buffer);
-    cabVoicing.processBuffer (buffer);
 
     MultiMicRoomConfig cfg;
     cfg.modeIdx           = modeIdx;
@@ -282,7 +285,7 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
 
     OversampledConsoleChain::ChainSettings s;
     s.hqOversampling = hqMode;
-    // 0: EQ->Comp->Room/Ch | 1: Comp->EQ->Room/Ch | 2: Room->EQ->Comp->Ch | 3: Room->Comp->EQ->Ch | 4: Room/Ch->Comp->EQ
+    // 0: EQ-Comp -> Room/Ch | 1: Comp-EQ -> Room/Ch | 2: Room -> EQ-Comp-Ch | 3: Room -> Comp-EQ-Ch | 4: Room/Ch -> Comp-EQ
     s.routingOrder   = (order == 1 || order == 3 || order == 4) ? 1 : 0;
     s.eqOn           = apvts.getRawParameterValue ("eqOn")->load() >= 0.5f;
     s.compOn         = apvts.getRawParameterValue ("compOn")->load() >= 0.5f;
@@ -298,13 +301,14 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
 }
 
 void BenBocazStudioProProcessor::processChamberStage (const juce::AudioBuffer<float>& feedBuffer,
-                                                      juce::AudioBuffer<float>& outputBuffer)
+                                                      juce::AudioBuffer<float>& outputBuffer,
+                                                      float extraPreDelayMs)
 {
     const bool enabled  = apvts.getRawParameterValue ("chamberOn")->load() >= 0.5f;
     const int chType    = static_cast<int> (apvts.getRawParameterValue ("chamberType")->load());
     const float chMix   = apvts.getRawParameterValue ("chamberMix")->load();
     const float chDec   = apvts.getRawParameterValue ("chamberDecay")->load();
-    const float chPre   = apvts.getRawParameterValue ("chamberPreDelay")->load();
+    const float chPre   = apvts.getRawParameterValue ("chamberPreDelay")->load() + extraPreDelayMs;
     const float chWid   = apvts.getRawParameterValue ("chamberWidth")->load();
     const bool parOn    = apvts.getRawParameterValue ("parCompOn")->load() >= 0.5f;
     const int parRoute  = static_cast<int> (apvts.getRawParameterValue ("parCompRoute")->load());
@@ -341,38 +345,65 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         if (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples)
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-        const int order   = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
+        const int modeIdx  = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+        const int order    = static_cast<int> (apvts.getRawParameterValue ("chainOrder")->load());
+        const bool roomOn  = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
+        const bool phaseOk = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
+        const int soloIdx  = soloStandIndex.load();
         constexpr bool hasSpeaker = false;
+
+        // Piso físico de Pre-Delay: garantiza que la Chamber jamás suene antes que 1: MAIN
+        float extraPreDelayMs = 0.0f;
+        const bool mainActive = roomOn && (modeIdx == 1)
+                                && (apvts.getRawParameterValue ("mic1Gain")->load() > 0.005f)
+                                && (soloIdx < 0 || soloIdx == 0);
+        if (mainActive && ! phaseOk)
+        {
+            extraPreDelayMs += AcousticEngine::computeMainDirectDelayMs (
+                static_cast<int> (apvts.getRawParameterValue ("room")->load()),
+                apvts.getRawParameterValue ("mic1X")->load(),
+                apvts.getRawParameterValue ("mic1Y")->load());
+        }
+        if ((order == 2 || order == 3) && hqMode && currentSampleRate > 0.0)
+        {
+            extraPreDelayMs += (static_cast<float> (consoleChain.getOversampledLatencySamples())
+                                / static_cast<float> (currentSampleRate)) * 1000.0f;
+        }
 
         if (order == 0 || order == 1)
         {
-            // 0: EQ -> Comp -> Room/Ch | 1: Comp -> EQ -> Room/Ch (Consola primero, Room y Chamber en paralelo)
+            // 0: EQ-Comp -> Room/Ch | 1: Comp-EQ -> Room/Ch
             processConsoleStage (buffer, hasSpeaker, hqMode);
+            processSourceVoicingStage (buffer, roomOn);
+
             dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
             dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
 
-            processRoomStage (buffer, modeIdx);
-            processChamberStage (dryTapBuffer, buffer);
+            processRoomStage (buffer, modeIdx, roomOn);
+            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
         }
         else if (order == 2 || order == 3)
         {
-            // 2: Room -> EQ -> Comp -> Ch | 3: Room -> Comp -> EQ -> Ch (Chamber alimentada limpia pre-sala)
+            // 2: Room -> EQ-Comp-Ch | 3: Room -> Comp-EQ-Ch
+            processSourceVoicingStage (buffer, roomOn);
+
             dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
             dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
 
-            processRoomStage (buffer, modeIdx);
+            processRoomStage (buffer, modeIdx, roomOn);
             processConsoleStage (buffer, hasSpeaker, hqMode);
-            processChamberStage (dryTapBuffer, buffer);
+            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
         }
         else
         {
-            // 4: Room/Ch -> Comp -> EQ (Room y Chamber en paralelo hacia Comp -> EQ)
+            // 4: Room/Ch -> Comp-EQ
+            processSourceVoicingStage (buffer, roomOn);
+
             dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
             dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
 
-            processRoomStage (buffer, modeIdx);
-            processChamberStage (dryTapBuffer, buffer);
+            processRoomStage (buffer, modeIdx, roomOn);
+            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
             processConsoleStage (buffer, hasSpeaker, hqMode);
         }
     }

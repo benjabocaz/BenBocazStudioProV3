@@ -25,6 +25,18 @@ public:
                            bool isHighlighted, bool isDown) override;
 };
 
+class UserComboBox : public juce::ComboBox
+{
+public:
+    std::function<void()> onUserPopupOpened;
+
+    void showPopup() override
+    {
+        if (onUserPopupOpened) onUserPopupOpened();
+        juce::ComboBox::showPopup();
+    }
+};
+
 class AnalogVuMeter : public juce::Component, private juce::Timer
 {
 public:
@@ -46,6 +58,7 @@ class Studio4MicStagePad : public juce::Component, private juce::Timer
 {
 public:
     explicit Studio4MicStagePad (BenBocazStudioProProcessor& proc);
+    ~Studio4MicStagePad() override;
 
     void setShangriLaImage (const juce::Image& img) { shangriLaImg = img; repaint(); }
     void setCanyonImage (const juce::Image& img)    { canyonImg = img; repaint(); }
@@ -102,6 +115,8 @@ private:
 
     void timerCallback() override;
     VisualSnapshot captureSnapshot() const;
+    void beginDragGesture (int standIdx);
+    void endDragGesture();
     juce::Point<float> getStandBasePos (int idx, juce::Rectangle<float> area) const;
     float getStandScale (int idx) const;
     float getStandVisualHeight (int idx, float scale) const;
@@ -125,6 +140,9 @@ private:
     bool linkAirDecca = true;
     bool showTipsOverlay = false;
     bool isDragging = false;
+    bool dragGestureActive = false;
+    int dragGestureStand = -1;
+    bool dragGestureLinked = false;
     int selectedStand = 0;
     int hoveredStand = -1;
     juce::Point<float> dragOffset { 0.0f, 0.0f };
@@ -196,7 +214,7 @@ public:
         g.drawRoundedRectangle (bounds, corner, 1.25f);
 
         g.setColour (textCol);
-        g.setFont (juce::Font ("Georgia", 15.0f, juce::Font::bold | juce::Font::italic));
+        g.setFont (juce::Font (juce::FontOptions (15.0f).withName ("Georgia").withStyle ("Bold Italic")));
         g.drawFittedText (labelText, bounds.toNearestInt().reduced (6, 0), juce::Justification::centred, 1);
     }
 
@@ -223,6 +241,7 @@ private:
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
     void updateModeVisuals (int modeIdx);
+    void endLinkedFarGesture();
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text);
     void setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx);
     void setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text);
@@ -236,8 +255,13 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
     bool syncingFarGains = false;
+    bool isApplyingPreset = false;
+    bool sourcePopupWasActive = false;
+    int sourceGraceTicks = 0;
+    int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
     bool lastHqBtnState = true;
+    juce::String lastIrName;
 
     juce::Label presetLbl;
     juce::ComboBox presetBox;
@@ -267,7 +291,8 @@ private:
     juce::TextButton loadIRBtn       { "LOAD IR (.WAV)" };
     juce::Label irNameLbl;
 
-    juce::ComboBox modeBox, chainBox, vocalSrcBox, vocalTgtBox, sourceBox, monitorBox, roomBox, wallsBox, eqTubeBox, chamberBox;
+    UserComboBox sourceBox;
+    juce::ComboBox modeBox, chainBox, vocalSrcBox, vocalTgtBox, monitorBox, roomBox, wallsBox, eqTubeBox, chamberBox;
     juce::ComboBox eqTypeBox, eqLowFreqBox, eqMidFreqBox, eqHighFreqBox, compBox, parRouteBox;
     juce::Label modeLbl, chainLbl, vocalSrcLbl, vocalTgtLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, eqTubeLbl, chamberLbl;
     juce::Label eqTypeLbl, compLbl, parRouteLbl;

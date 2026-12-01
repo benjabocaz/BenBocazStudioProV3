@@ -33,7 +33,7 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    void loadCustomIR (const juce::File& file) { acousticEngine.loadCustomImpulseResponse (file); }
+    void loadCustomIR (const juce::File& file);
     juce::String getLoadedIRName() const { return acousticEngine.getLoadedIRName(); }
 
     float getOutputVuDb() const { return outputVuDb.load(); }

@@ -48,9 +48,12 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     void updateFiltersAndChain (bool force = false);
-    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx);
+    void processSourceVoicingStage (juce::AudioBuffer<float>& buffer, bool roomOn);
+    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn);
     void processConsoleStage (juce::AudioBuffer<float>& buffer, bool speakerBreakup, bool hqMode);
-    void processChamberStage (const juce::AudioBuffer<float>& feedBuffer, juce::AudioBuffer<float>& outputBuffer);
+    void processChamberStage (const juce::AudioBuffer<float>& feedBuffer,
+                              juce::AudioBuffer<float>& outputBuffer,
+                              float extraPreDelayMs);
 
     double currentSampleRate = 44100.0;
 

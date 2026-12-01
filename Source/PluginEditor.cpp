@@ -353,10 +353,16 @@ juce::Rectangle<float> Studio4MicStagePad::getStandTagRect (int idx, juce::Recta
 
 int Studio4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const
 {
+    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    auto isStandVisible = [&] (int i)
+    {
+        if (modeIdx == 0 && i == 0) return false;
+        return apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load() > 0.005f;
+    };
+
     for (int i = 3; i >= 0; --i)
     {
-        const float g = apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load();
-        if (g <= 0.005f) continue;
+        if (! isStandVisible (i)) continue;
 
         if (getStandTagRect (i, area).expanded (3.0f).contains (pt))
         {
@@ -375,26 +381,21 @@ int Studio4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<
         return std::min ({ pt.getDistanceFrom (base), pt.getDistanceFrom (topPt), pt.getDistanceFrom (midPt) });
     };
 
-    if (preferSelected)
+    if (preferSelected && isStandVisible (selectedStand))
     {
-        const float selGain = apvts.getRawParameterValue ("mic" + juce::String (selectedStand + 1) + "Gain")->load();
-        if (selGain > 0.005f)
+        const float selDist = distToStand (selectedStand);
+        if (selDist < 36.0f)
         {
-            const float selDist = distToStand (selectedStand);
-            if (selDist < 36.0f)
-            {
-                outMinDist = selDist;
-                return selectedStand;
-            }
+            outMinDist = selDist;
+            return selectedStand;
         }
     }
 
     outMinDist = 1e9f;
-    int best = selectedStand;
+    int best = (modeIdx == 0 && selectedStand == 0) ? 1 : selectedStand;
     for (int i = 0; i < 4; ++i)
     {
-        const float g = apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load();
-        if (g <= 0.005f) continue;
+        if (! isStandVisible (i)) continue;
 
         const float d = distToStand (i);
         if (d < outMinDist)
@@ -516,6 +517,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 {
     auto area = getLocalBounds().toFloat().reduced (2.0f);
     const bool roomIsOn   = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
+    const int modeIdx     = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
     const int roomIdx     = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 2);
     const int wallsLive   = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
     const int sourceIdx   = static_cast<int> (apvts.getRawParameterValue ("source")->load());
@@ -655,9 +657,10 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     for (int idx : order)
     {
         const float gain = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Gain")->load();
-        const bool mutedBySolo = (soloIdx >= 0 && soloIdx != idx);
+        const bool mutedBySolo   = (soloIdx >= 0 && soloIdx != idx);
+        const bool mutedByReverb = (modeIdx == 0 && idx == 0);
 
-        if (gain <= 0.005f || mutedBySolo)
+        if (gain <= 0.005f || mutedBySolo || mutedByReverb)
             continue;
 
         const auto base   = getStandBasePos (idx, area);
@@ -775,6 +778,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (9.8f).withStyle ("Bold")));
     juce::String roomTitle = (roomIdx == 0 ? "STUDIO A (SHANGRI-LA)" : ((roomIdx == 1) ? "STUDIO B (CANYON)" : "VOLCANO (20m)"));
     roomTitle += (wallsLive ? "  |  LIVE WOOD" : "  |  TIGHT");
+    if (modeIdx == 0) roomTitle += "  |  100% WET";
     g.drawText (roomTitle, topBar, juce::Justification::centredLeft);
 
     if (! roomIsOn)
@@ -921,8 +925,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         "10. Guitar Cab Mono - Vintage Crunch",
         "11. Guitar Cab Stereo - Wide Shoegaze",
         "12. Bass Amp - Warm Studio Low End",
-        "13. Vocal Tight Doubler (Haas L/R)",
-        "14. Chorus Wide Loose (Organic Room)"
+        "13. Vocal Tight Doubler (OTT + Haas)",
+        "14. Chorus Wide Loose (OTT + Room)"
     }, 1);
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
@@ -993,6 +997,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (phaseAlignBtn);
     addAndMakeVisible (phaseInvBtn);
     addAndMakeVisible (vocalModBtn);
+    addAndMakeVisible (roomDeMudBtn);
     addAndMakeVisible (mainStereoBtn);
     addAndMakeVisible (roomOnBtn);
     addAndMakeVisible (chamberOnBtn);
@@ -1020,7 +1025,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (irNameLbl);
 
     setupCombo (modeBox,      { "Reverb", "Re-Mic" }, modeLbl, "MODE");
-    setupCombo (chainBox,     { "EQ -> Comp -> Chamber", "Comp -> EQ -> Chamber", "Chamber -> Comp -> EQ" }, chainLbl, "ROUTING");
+    setupCombo (chainBox,     { "EQ -> Comp -> Room/Ch", "Comp -> EQ -> Room/Ch", "Room -> EQ -> Comp -> Ch", "Room -> Comp -> EQ -> Ch", "Room/Ch -> Comp -> EQ" }, chainLbl, "ROUTING");
     setupCombo (vocalSrcBox,  { "Shure SM27", "Shure SM57", "Shure SM7B", "Generic LDC" }, vocalSrcLbl, "YOUR INPUT MIC");
     setupCombo (vocalTgtBox,  { "Sony C-800G", "Neumann TLM 103", "Aston Origin" }, vocalTgtLbl, "TARGET VOCAL MIC");
     setupCombo (sourceBox,    { "Vocals", "Drums", "Ensemble", "Monitors (Swedien)", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)" }, sourceLbl, "ROOM SOURCE");
@@ -1030,7 +1035,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (eqTubeBox,    { "Neve Class-A", "Pultec 12AX7", "API 2520", "SSL Clean" }, eqTubeLbl, "TUBE CIRCUIT");
     setupCombo (chamberBox,   { "Chamber 1 (Bright)", "Chamber 3 (Classic)", "Chamber 5 (Deep)", "Chamber 8 (Dense)", "Custom WAV IR" }, chamberLbl, "ECHO CHAMBER");
     setupCombo (eqTypeBox,    { "Neve 1073 (British)", "Pultec EQP-1A (Tube)", "API 550A (Punch)", "SSL 4000E (Clean)" }, eqTypeLbl, "EQ MODEL");
-    setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
+    setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)", "OTT (3-Band)" }, compLbl, "COMP MODEL");
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber" }, parRouteLbl, "PAR ROUTE");
 
     eqLowFreqBox.addItemList  ({ "60 Hz", "110 Hz", "220 Hz" }, 1);
@@ -1093,6 +1098,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     phaseInvAtt   = std::make_unique<ButtonAtt> (v, "phaseInvert", phaseInvBtn);
     hqModeAtt     = std::make_unique<ButtonAtt> (v, "hqMode", hqModeBtn);
     vocalModAtt   = std::make_unique<ButtonAtt> (v, "vocalModOn", vocalModBtn);
+    roomDeMudAtt  = std::make_unique<ButtonAtt> (v, "roomDeMud", roomDeMudBtn);
     mainStereoAtt = std::make_unique<ButtonAtt> (v, "mainStereo", mainStereoBtn);
     roomOnAtt     = std::make_unique<ButtonAtt> (v, "roomOn", roomOnBtn);
     chamberOnAtt  = std::make_unique<ButtonAtt> (v, "chamberOn", chamberOnBtn);
@@ -1205,21 +1211,27 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     updateSoloButtonsUI();
     setParam ("vocalModOn", 0.0f);
     setParam ("roomOn", 1.0f);
+    setParam ("roomDeMud", 0.0f);
     setParam ("mode", 1.0f);
+    setParam ("chainOrder", 0.0f);
     setParam ("phaseAlign", 1.0f);
     setParam ("phaseInvert", 0.0f);
     setParam ("mainStereo", 0.0f);
     setParam ("pairSpread", 1.0f);
     setParam ("roomAirTail", 0.35f);
+    setParam ("chamberWidth", 1.0f);
     setParam ("parCompOn", 0.0f);
     setParam ("eqOn", 1.0f);
     setParam ("compOn", 1.0f);
+    setParam ("compMix", 1.0f);
+    setParam ("compScFilter", 0.0f);
     setParam ("eqLow", 0.0f); setParam ("eqMid", 0.0f); setParam ("eqHigh", 0.0f); setParam ("eqHpf", 20.0f);
     setParam ("outputGain", 0.0f);
 
     switch (idx)
     {
         case 0: // 01. Studio A - Lead Vocal Pro
+            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("roomAirTail", 0.42f);
             setMics (0.0f, 0.16f, 1.0f, -0.30f, 0.48f, 0.28f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
@@ -1229,6 +1241,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 1: // 02. Studio A - Drum Room Punch
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.30f);
             setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.52f, 0.55f, -0.72f, 0.80f, 0.42f, 0.72f, 0.80f, 0.42f);
@@ -1238,6 +1251,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 2: // 03. Studio A - Live Ensemble
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.50f);
             setMics (0.0f, 0.28f, 0.92f, 0.0f, 0.56f, 0.48f, -0.65f, 0.82f, 0.35f, 0.65f, 0.82f, 0.35f);
@@ -1247,6 +1261,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 3: // 04. Studio B - Intimate Dry Vocal
+            setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("roomAirTail", 0.25f);
             setMics (0.0f, 0.12f, 1.05f, -0.22f, 0.42f, 0.18f, -0.45f, 0.70f, 0.0f, 0.45f, 0.70f, 0.0f);
@@ -1256,6 +1271,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 4: // 05. Studio B - Tight Drum Booth
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.22f);
             setMics (0.0f, 0.18f, 1.0f, 0.0f, 0.44f, 0.45f, -0.52f, 0.72f, 0.25f, 0.52f, 0.72f, 0.25f);
@@ -1265,6 +1281,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 5: // 06. Studio B - NS-10 Swedien Re-Mic
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
             setParam ("roomAirTail", 0.35f);
             setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.50f, 0.40f, -0.60f, 0.78f, 0.28f, 0.60f, 0.78f, 0.28f);
@@ -1274,6 +1291,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 6: // 07. Studio A - Altec 604 Re-Mic
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.45f);
             setMics (0.0f, 0.24f, 0.95f, 0.0f, 0.55f, 0.45f, -0.70f, 0.82f, 0.34f, 0.70f, 0.82f, 0.34f);
@@ -1283,6 +1301,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 7: // 08. Volcano - Epic Arena Drums
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.58f);
             setMics (0.0f, 0.20f, 0.90f, 0.0f, 0.56f, 0.58f, -0.82f, 0.88f, 0.62f, 0.82f, 0.88f, 0.62f);
@@ -1292,6 +1311,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 8: // 09. Volcano - Cinematic Choir / Strings
+            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.72f);
             setMics (0.0f, 0.32f, 0.85f, 0.0f, 0.60f, 0.55f, -0.85f, 0.90f, 0.55f, 0.85f, 0.90f, 0.55f);
@@ -1301,6 +1321,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 9: // 10. Guitar Cab Mono - Vintage Crunch
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
             setParam ("roomAirTail", 0.30f);
             setMics (0.08f, 0.14f, 1.05f, -0.35f, 0.48f, 0.32f, -0.58f, 0.74f, 0.18f, 0.58f, 0.74f, 0.18f);
@@ -1310,6 +1331,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 10: // 11. Guitar Cab Stereo - Wide Shoegaze
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.62f);
             setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.54f, 0.45f, -0.78f, 0.84f, 0.42f, 0.78f, 0.84f, 0.42f);
@@ -1319,6 +1341,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             break;
 
         case 11: // 12. Bass Amp - Warm Studio Low End
+            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("roomAirTail", 0.18f);
             setMics (0.0f, 0.15f, 1.05f, -0.25f, 0.45f, 0.22f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
@@ -1327,24 +1350,26 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 12: // 13. Vocal Tight Doubler (Haas L/R)
+        case 12: // 13. Vocal Tight Doubler (OTT + Haas)
+            setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("phaseAlign", 0.0f);
             setParam ("roomAirTail", 0.48f);
             setMics (0.0f, 0.12f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.58f, 0.78f, 0.62f, 0.58f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 16.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 95.0f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f);
+            setParam ("compType", 3.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.42f);
             break;
 
-        case 13: // 14. Chorus Wide Loose (Organic Room)
+        case 13: // 14. Chorus Wide Loose (OTT + Room)
+            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("phaseAlign", 0.0f);
             setParam ("pairSpread", 1.35f); setParam ("roomAirTail", 0.68f);
             setMics (0.0f, 0.18f, 0.72f, 0.0f, 0.52f, 0.42f, -0.92f, 0.68f, 0.68f, 0.92f, 0.86f, 0.68f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberWidth", 1.35f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
+            setParam ("compType", 3.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.35f);
             break;
 
         default: break;
@@ -1598,6 +1623,7 @@ void BenBocazStudioProEditor::resized()
 
     if (stageExpanded)
     {
+        roomDeMudBtn.setBounds  (928,  113, 80,  20);
         mainStereoBtn.setBounds (1016, 113, 114, 20);
         roomOnBtn.setBounds     (1138, 113, 86,  20);
         roomPad.setBounds       (36,   138, 1188, 534);
@@ -1626,6 +1652,7 @@ void BenBocazStudioProEditor::resized()
     eqTubeLbl.setBounds   (54,  402, 196, 12); eqTubeBox.setBounds   (54,  415, 196, 22);
     driveLbl.setBounds    (85,  444, 134, 12); driveSlider.setBounds (114, 458, 76,  86);
 
+    roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);
     roomOnBtn.setBounds     (850, 113, 86,  20);
     roomPad.setBounds       (304, 136, 632, 326);

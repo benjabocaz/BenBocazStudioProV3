@@ -106,7 +106,6 @@ private:
 
 //==============================================================================
 // Supresor Dinámico Relativo de Barro y Aspereza para Señal Wet (Estilo Soothe 0ms)
-// Umbrales relativos a la envolvente seca: consistente en pistas suaves y fuertes
 //==============================================================================
 class WetDynamicCleaner
 {
@@ -121,8 +120,8 @@ public:
         harshHp.prepare (sr); harshHp.setHighPass (2500.0f, 0.7071f);
         harshLp.prepare (sr); harshLp.setLowPass  (5100.0f, 0.7071f);
 
-        atkCoeff = 1.0f - std::exp (-1.0f / (0.0040f * fs)); // 4 ms
-        relCoeff = 1.0f - std::exp (-1.0f / (0.0550f * fs)); // 55 ms
+        atkCoeff = 1.0f - std::exp (-1.0f / (0.0040f * fs));
+        relCoeff = 1.0f - std::exp (-1.0f / (0.0550f * fs));
         reset();
     }
 
@@ -148,7 +147,6 @@ public:
         {
             const auto c = static_cast<size_t> (ch);
 
-            // 1. Control dinámico relativo de barro (200 - 410 Hz)
             const float mudBand = mudLp.processSample (ch, mudHp.processSample (ch, w));
             const float absMud = std::abs (mudBand);
             mudEnv[c] += ((absMud > mudEnv[c]) ? atkCoeff : relCoeff) * (absMud - mudEnv[c]);
@@ -156,7 +154,6 @@ public:
             const float mudDuck = std::clamp (mudOver * invRefNorm * 1.95f * activeGate, 0.0f, 0.36f);
             w -= mudBand * mudDuck;
 
-            // 2. Control dinámico relativo de reflejos metálicos/ásperos (2.5 - 5.1 kHz)
             const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, w));
             const float absHarsh = std::abs (harshBand);
             harshEnv[c] += ((absHarsh > harshEnv[c]) ? atkCoeff : relCoeff) * (absHarsh - harshEnv[c]);
@@ -199,9 +196,7 @@ public:
         for (size_t i = 0; i < NumLines; ++i)
             lfoInc[i] = juce::MathConstants<float>::twoPi * lfoRates[i] / fs;
 
-        // DC Blocker fijo en 24 Hz independiente de la frecuencia de muestreo (44.1 / 48 / 96 kHz)
         dcCoeff = std::exp (-juce::MathConstants<float>::twoPi * 24.0f / fs);
-
         reset();
     }
 
@@ -223,7 +218,6 @@ public:
         const float fs = static_cast<float> (sr);
         rt60 = std::clamp (rt60Seconds, 0.18f, 7.5f);
 
-        // Escala el polo del filtro HF para mantener exactamente el mismo brillo a 44.1, 48, 88.2 y 96 kHz
         const float damp44 = std::clamp (dampingAmount44k, 0.05f, 0.88f);
         damp = std::pow (damp44, 44100.0f / fs);
         modDepthSamples = modDepthMs * 0.001f * fs;
@@ -333,7 +327,6 @@ struct MultiMicRoomConfig
 class AcousticEngine
 {
 public:
-    // Tiempo real de vuelo (ms) desde la fuente hasta 1: MAIN
     static float computeMainDirectDelayMs (int roomIdx, float mic1X, float mic1Y) noexcept
     {
         const int rIdx = std::clamp (roomIdx, 0, 2);
@@ -652,7 +645,6 @@ public:
             er2Damp44    = wLive ? 0.28f : 0.56f;
         }
 
-        // Caché: solo recalcula filtros estáticos de sala y perfil FDN cuando cambia Sala, Paredes o Air/Tail
         const bool roomOrWallChanged = (rIdx != lastRoomProfileIdx || wLive != lastRoomProfileWalls);
         if (roomOrWallChanged)
         {
@@ -713,7 +705,6 @@ public:
         const float micHeightZ = 1.45f;
         const float fs = static_cast<float> (sr);
 
-        // Protección: en modo Reverb (100% Wet) ignorar Solo sobre 1: MAIN para evitar silencio total
         const int effectiveSolo = (cfg.modeIdx == 0 && cfg.soloStandIdx == 0) ? -1 : cfg.soloStandIdx;
 
         std::array<float, 4> distMeters {};
@@ -766,8 +757,9 @@ public:
             targetPanL[s] = std::cos (ang) * 1.414f;
             targetPanR[s] = std::sin (ang) * 1.414f;
 
-            // PHASE SAFE: 1: MAIN alinea toma directa a 0 ms; FREE DELAY: conserva vuelo físico (Chamber suma ese piso)
-            targetDelay[s] = (s == 0 && cfg.phaseSafe) ? 0.0f : ((distMeters[s] / speed) * fs);
+            // Con PHASE SAFE ON, alineamos la onda directa de los 4 atriles a 0 ms (cero comb filtering)
+            // Con PHASE SAFE OFF (FREE DELAY), conservan su vuelo acústico real en el aire
+            targetDelay[s] = cfg.phaseSafe ? 0.0f : ((distMeters[s] / speed) * fs);
         }
 
         const float targetSumNorm = (totalGainSum > 1.15f) ? (1.0f / std::sqrt (totalGainSum * 0.86f)) : 1.0f;
@@ -854,7 +846,6 @@ public:
         const float pairW = std::clamp (cfg.pairSpread, 0.0f, 1.5f);
         const float polaritySign = cfg.phaseInvert ? -1.0f : 1.0f;
 
-        // Absorción de aire escalada por frecuencia de muestreo (misma calidez a 44.1 / 48 / 96 kHz)
         const float airMax44 = (rIdx == 2) ? (wLive ? 0.42f : 0.62f)
                                            : ((rIdx == 1) ? 0.56f : 0.52f);
         const float airMin44 = (rIdx == 2) ? (wLive ? 0.12f : 0.24f) : 0.16f;
@@ -904,7 +895,6 @@ public:
 
             smSumNorm += smoothCoeff * (targetSumNorm - smSumNorm);
 
-            // Suavizado del EQ tonal de sala comparando contra el objetivo real (actualiza cada 16 muestras)
             const bool eqMoving = (std::abs (targetLowDb  - smLowDb)  > 0.005f
                                 || std::abs (targetMidDb  - smMidDb)  > 0.005f
                                 || std::abs (targetHighDb - smHighDb) > 0.005f);
@@ -1039,57 +1029,74 @@ public:
                 mainR += sR * smPanR[0] * g;
             }
 
-            // ATRIL 2: ROOM PAIR
+            // ATRIL 2: ROOM PAIR (Patrón Figura-8 realista: directo sólido de cerca + lóbulo trasero/sala)
             if (smGain[1] > 0.0005f)
             {
-                const float g = smGain[1] * 0.80f * smDirWeight[1];
+                const float g = smGain[1] * 0.85f * smDirWeight[1];
                 const float yDist = smMicY[1];
-                const float ambW = smAmbWeight[1];
+                const float fig8DirW = juce::jmap (yDist, 0.0f, 1.0f, 0.76f, 0.16f);
+                const float fig8AmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.26f, 0.95f) * smAmbWeight[1];
 
-                const float latL = readFrac (erBufL, smWallDelayL[1]) * smWallGainL[1] * 1.20f;
-                const float latR = readFrac (erBufR, smWallDelayR[1]) * smWallGainR[1] * 1.20f;
+                float dirL = readFrac (erBufL, smDelay[1]);
+                float dirR = readFrac (erBufR, smDelay[1]);
 
-                float mL = readFrac (erBufL, smDelay[1]) * (1.0f - yDist * 0.62f) * 0.24f + latL + (erFig8L * 0.78f + fdnL * 0.92f) * ambW;
-                float mR = readFrac (erBufR, smDelay[1]) * (1.0f - yDist * 0.62f) * 0.24f + latR + (erFig8R * 0.78f + fdnR * 0.92f) * ambW;
+                const float pairAirCoeff = juce::jmap (yDist, 0.0f, 1.0f, 0.0f, pairAirMaxCoeff);
+                airLpL = dirL * (1.0f - pairAirCoeff) + airLpL * pairAirCoeff;
+                airLpR = dirR * (1.0f - pairAirCoeff) + airLpR * pairAirCoeff;
+                dirL = airLpL;
+                dirR = airLpR;
 
-                const float pairAirCoeff = juce::jmap (yDist, 0.0f, 1.0f, pairAirMinCoeff, pairAirMaxCoeff);
-                airLpL = mL * (1.0f - pairAirCoeff) + airLpL * pairAirCoeff;
-                airLpR = mR * (1.0f - pairAirCoeff) + airLpR * pairAirCoeff;
-                mL = airLpL;
-                mR = airLpR;
+                const float midDir  = 0.5f * (dirL + dirR);
+                const float sideDir = 0.5f * (dirL - dirR) * juce::jmap (pairW, 0.0f, 1.5f, 0.5f, 1.25f);
+                const float pL = (midDir + sideDir) * fig8DirW;
+                const float pR = (midDir - sideDir) * fig8DirW;
+
+                const float latScale = juce::jmap (yDist, 0.0f, 1.0f, 0.35f, 1.15f);
+                const float latL = readFrac (erBufL, smWallDelayL[1]) * smWallGainL[1] * latScale;
+                const float latR = readFrac (erBufR, smWallDelayR[1]) * smWallGainR[1] * latScale;
+
+                float rL = latL + (erFig8L * 0.78f + fdnL * 0.92f) * fig8AmbW;
+                float rR = latR + (erFig8R * 0.78f + fdnR * 0.92f) * fig8AmbW;
 
                 if (cfg.phaseSafe)
                 {
-                    mL = pairDecorL2.processSample (pairDecorL.processSample (midPhaseHpf.processSample (0, mL)));
-                    mR = pairDecorR2.processSample (pairDecorR.processSample (midPhaseHpf.processSample (1, mR)));
+                    rL = pairDecorL2.processSample (pairDecorL.processSample (midPhaseHpf.processSample (0, rL)));
+                    rR = pairDecorR2.processSample (pairDecorR.processSample (midPhaseHpf.processSample (1, rR)));
                 }
 
-                const float mid  = 0.5f * (mL + mR);
-                const float side = 0.5f * (mL - mR) * pairW;
-                ambL += (mid + side) * smPanL[1] * g;
-                ambR += (mid - side) * smPanR[1] * g;
+                const float rMid  = 0.5f * (rL + rR);
+                const float rSide = 0.5f * (rL - rR) * pairW;
+                const float pairL = pL + (rMid + rSide);
+                const float pairR = pR + (rMid - rSide);
+
+                ambL += pairL * smPanL[1] * g;
+                ambR += pairR * smPanR[1] * g;
             }
 
             // ATRIL 3: FAR L
             if (smGain[2] > 0.0005f)
             {
-                const float g = smGain[2] * 0.78f * smDirWeight[2];
-                const float ambW = smAmbWeight[2];
+                const float g = smGain[2] * 0.80f * smDirWeight[2];
+                const float yDist = smMicY[2];
+                const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f);
+                const float farAmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.24f, 1.05f) * smAmbWeight[2];
                 const float modL = cfg.phaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseL) * modDepthSamps);
                 const float dFarL = smDelay[2] + modL;
 
-                const float dirMonoL = 0.65f * readFrac (erBufL, dFarL) + 0.35f * readFrac (erBufR, dFarL);
-                const float latL = readFrac (erBufL, smWallDelayL[2]) * smWallGainL[2]
-                                 + readFrac (erBufR, smWallDelayR[2]) * smWallGainR[2] * 0.55f;
-                float capsuleL = dirMonoL * 0.26f + latL + (erL * 0.76f + fdnL * 0.96f) * ambW;
+                float dirMonoL = 0.65f * readFrac (erBufL, dFarL) + 0.35f * readFrac (erBufR, dFarL);
+                const float farAirCoeff = juce::jmap (yDist, 0.0f, 1.0f, 0.0f, airMaxCoeff);
+                farAirLpL = dirMonoL * (1.0f - farAirCoeff) + farAirLpL * farAirCoeff;
+                dirMonoL = farAirLpL;
 
-                const float farAirCoeff = juce::jmap (smMicY[2], 0.0f, 1.0f, airMinCoeff, airMaxCoeff);
-                farAirLpL = capsuleL * (1.0f - farAirCoeff) + farAirLpL * farAirCoeff;
-                capsuleL = farAirLpL;
+                const float latScale = juce::jmap (yDist, 0.0f, 1.0f, 0.35f, 1.0f);
+                const float latL = (readFrac (erBufL, smWallDelayL[2]) * smWallGainL[2]
+                                 + readFrac (erBufR, smWallDelayR[2]) * smWallGainR[2] * 0.55f) * latScale;
+                float rL = latL + (erL * 0.76f + fdnL * 0.96f) * farAmbW;
 
                 if (cfg.phaseSafe)
-                    capsuleL = farLDecor2.processSample (farLDecor.processSample (airPhaseHpf.processSample (0, capsuleL)));
+                    rL = farLDecor2.processSample (farLDecor.processSample (airPhaseHpf.processSample (0, rL)));
 
+                const float capsuleL = dirMonoL * farDirW + rL;
                 ambL += capsuleL * smPanL[2] * g;
                 ambR += capsuleL * smPanR[2] * g;
             }
@@ -1097,23 +1104,27 @@ public:
             // ATRIL 4: FAR R
             if (smGain[3] > 0.0005f)
             {
-                const float g = smGain[3] * 0.78f * smDirWeight[3];
-                const float ambW = smAmbWeight[3];
+                const float g = smGain[3] * 0.80f * smDirWeight[3];
+                const float yDist = smMicY[3];
+                const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f);
+                const float farAmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.24f, 1.05f) * smAmbWeight[3];
                 const float modR = cfg.phaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseR) * modDepthSamps);
                 const float dFarR = smDelay[3] + modR;
 
-                const float dirMonoR = 0.35f * readFrac (erBufL, dFarR) + 0.65f * readFrac (erBufR, dFarR);
-                const float latR = readFrac (erBufR, smWallDelayR[3]) * smWallGainR[3]
-                                 + readFrac (erBufL, smWallDelayL[3]) * smWallGainL[3] * 0.55f;
-                float capsuleR = dirMonoR * 0.26f + latR + (erR * 0.76f + fdnR * 0.96f) * ambW;
+                float dirMonoR = 0.35f * readFrac (erBufL, dFarR) + 0.65f * readFrac (erBufR, dFarR);
+                const float farAirCoeff = juce::jmap (yDist, 0.0f, 1.0f, 0.0f, airMaxCoeff);
+                farAirLpR = dirMonoR * (1.0f - farAirCoeff) + farAirLpR * farAirCoeff;
+                dirMonoR = farAirLpR;
 
-                const float farAirCoeff = juce::jmap (smMicY[3], 0.0f, 1.0f, airMinCoeff, airMaxCoeff);
-                farAirLpR = capsuleR * (1.0f - farAirCoeff) + farAirLpR * farAirCoeff;
-                capsuleR = farAirLpR;
+                const float latScale = juce::jmap (yDist, 0.0f, 1.0f, 0.35f, 1.0f);
+                const float latR = (readFrac (erBufR, smWallDelayR[3]) * smWallGainR[3]
+                                 + readFrac (erBufL, smWallDelayL[3]) * smWallGainL[3] * 0.55f) * latScale;
+                float rR = latR + (erR * 0.76f + fdnR * 0.96f) * farAmbW;
 
                 if (cfg.phaseSafe)
-                    capsuleR = farRDecor2.processSample (farRDecor.processSample (deccaPhaseHpf.processSample (1, capsuleR)));
+                    rR = farRDecor2.processSample (farRDecor.processSample (deccaPhaseHpf.processSample (1, rR)));
 
+                const float capsuleR = dirMonoR * farDirW + rR;
                 ambL += capsuleR * smPanL[3] * g;
                 ambR += capsuleR * smPanR[3] * g;
             }
@@ -1184,7 +1195,6 @@ public:
         scratchBuffer.copyFrom (0, 0, feedBuffer, 0, 0, numSamples);
         scratchBuffer.copyFrom (1, 0, feedBuffer, 1, 0, numSamples);
 
-        // Pre-Delay suavizado muestra a muestra (cero clics al arrastrar 1: MAIN o mover PRE-DELAY)
         const float targetDelaySamples = std::clamp (preDelayMs * 0.001f * static_cast<float> (sr), 0.0f, 65530.0f);
         if (! preDelayInitialized)
         {
@@ -1273,7 +1283,6 @@ public:
 
             const size_t idx = static_cast<size_t> (cIdx);
 
-            // Caché: solo recalcula el perfil FDN de la cámara si cambia modelo o decay
             if (cIdx != lastChamberFdnIdx || std::abs (decayNorm - lastChamberFdnDecay) > 0.003f)
             {
                 chamberFdn.setProfile (chamberDelays[idx], naturalRt60[idx] * decayNorm,

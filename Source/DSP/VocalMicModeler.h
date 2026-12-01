@@ -35,6 +35,7 @@ public:
 
         smInGain.reset (sr, 0.015);
         smOutGain.reset (sr, 0.015);
+        wasEnabled = false;
 
         reset();
     }
@@ -127,10 +128,27 @@ public:
 
     void process (juce::AudioBuffer<float>& buffer, bool enabled, float inputDb, float outputDb)
     {
-        if (! enabled) return;
+        if (! enabled)
+        {
+            wasEnabled = false;
+            return;
+        }
 
-        smInGain.setTargetValue  (juce::Decibels::decibelsToGain (inputDb));
-        smOutGain.setTargetValue (juce::Decibels::decibelsToGain (outputDb));
+        const float inTarget  = juce::Decibels::decibelsToGain (inputDb);
+        const float outTarget = juce::Decibels::decibelsToGain (outputDb);
+
+        if (! wasEnabled)
+        {
+            reset();
+            smInGain.setCurrentAndTargetValue (inTarget);
+            smOutGain.setCurrentAndTargetValue (outTarget);
+            wasEnabled = true;
+        }
+        else
+        {
+            smInGain.setTargetValue  (inTarget);
+            smOutGain.setTargetValue (outTarget);
+        }
 
         const int numCh = std::min (2, buffer.getNumChannels());
         const int numSamples = buffer.getNumSamples();
@@ -239,6 +257,7 @@ private:
     int sourceIdx = 0;
     int targetIdx = 0;
     float transientAmount = 0.0f;
+    bool wasEnabled = false;
 
     TptSvfStereo invLow, invMid1, invMid2, invHigh;
     TptSvfStereo tgtLow, tgtMid1, tgtMid2, tgtHigh;

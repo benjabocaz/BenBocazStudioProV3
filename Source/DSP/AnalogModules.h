@@ -1320,7 +1320,7 @@ private:
 };
 
 //==============================================================================
-// Compresor Vintage Inteligente + 4to Modo OTT (Detectores Rápidos + Air Comp)
+// Compresor Vintage Inteligente + 4to Modo OTT (LA-2A / Mastering Equilibrados)
 //==============================================================================
 class VintageCompressor
 {
@@ -1333,11 +1333,11 @@ public:
         scHpf.prepare (sr);
         scHpf.setHighPass (120.0f, 0.7071f);
         percepSubHp.prepare (sr);
-        percepSubHp.setHighPass (45.0f, 0.7071f);
+        percepSubHp.setHighPass (30.0f, 0.7071f);
         percepMidPeak.prepare (sr);
-        percepMidPeak.setPeak (3000.0f, 2.6f, 0.85f);
+        percepMidPeak.setPeak (3000.0f, 1.0f, 0.85f);
         optoEmph.prepare (sr);
-        optoEmph.setHighShelf (2800.0f, 3.2f);
+        optoEmph.setHighShelf (2800.0f, 1.4f);
         ott.prepare (sr);
 
         rmsCoeff = 1.0f - std::exp (-1.0f / (0.012f * fs));
@@ -1372,23 +1372,26 @@ public:
         stereoLinked = linkStereo;
         allowGrit = enableHarmonicGrit;
 
+        const float depth = std::clamp (-thresholdDb / 40.0f, 0.0f, 1.0f);
+        const float extremeTaper = 1.0f - 0.16f * std::max (0.0f, (depth - 0.55f) / 0.45f);
+
         if (compType == 0) // 1176LN (FET)
         {
             ratio = 6.0f; attackMs = 0.35f; relFastMs = 45.0f; relSlowMs = 180.0f;
             kneeDb = 2.5f; isFeedback = true; isOpto = true; isVariMu = false;
             makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.36f, 0.0f, 11.5f);
         }
-        else if (compType == 1) // LA-2A (Opto)
+        else if (compType == 1) // LA-2A (Opto — respuesta de transientes y low-end equilibrada a -40 dB)
         {
-            ratio = 3.5f; attackMs = 9.5f; relFastMs = 62.0f; relSlowMs = 680.0f;
-            kneeDb = 7.0f; isFeedback = true; isOpto = true; isVariMu = false;
-            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.28f, 0.0f, 9.0f);
+            ratio = 3.5f; attackMs = 6.2f; relFastMs = 62.0f; relSlowMs = 640.0f;
+            kneeDb = 6.5f; isFeedback = true; isOpto = true; isVariMu = false;
+            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.27f * extremeTaper, 0.0f, 7.6f);
         }
-        else if (compType == 2) // Mastering (Vari-Mu Tube — Volumen emparejado con 1176 / LA-2A)
+        else if (compType == 2) // Mastering (Vari-Mu Tube — transientes y graves controlados a -40 dB)
         {
-            ratio = 2.0f; attackMs = 16.0f; relFastMs = 145.0f; relSlowMs = 420.0f;
-            kneeDb = 9.5f; isFeedback = false; isOpto = true; isVariMu = true;
-            makeupDb = std::clamp ((-thresholdDb - 9.0f) * 0.33f, 0.0f, 10.5f);
+            ratio = 2.2f; attackMs = 9.5f; relFastMs = 140.0f; relSlowMs = 400.0f;
+            kneeDb = 8.5f; isFeedback = false; isOpto = true; isVariMu = true;
+            makeupDb = std::clamp ((-thresholdDb - 9.0f) * 0.30f * extremeTaper, 0.0f, 8.2f);
         }
         else if (compType == 3) // OTT (3-Band Downward + Upward)
         {
@@ -1406,7 +1409,7 @@ public:
 
         const float fs = static_cast<float> (sr);
         atkCoeff     = std::exp (-1.0f / (0.001f * attackMs  * fs));
-        atkSlowCoeff = std::exp (-1.0f / (0.001f * (attackMs + 2.2f) * fs));
+        atkSlowCoeff = std::exp (-1.0f / (0.001f * (attackMs + 1.8f) * fs));
         relFastCoeff = std::exp (-1.0f / (0.001f * relFastMs * fs));
         relSlowCoeff = std::exp (-1.0f / (0.001f * relSlowMs * fs));
         makeupLin    = juce::Decibels::decibelsToGain (makeupDb);
@@ -1464,7 +1467,6 @@ public:
 
         const float avgGr = 0.5f * (grL + grR);
 
-        // Rampa continua desde 0 en el umbral (sin micro-escalones)
         if (allowGrit && avgGr > 0.25f)
         {
             const float grit = std::clamp ((avgGr - 0.25f) * 0.025f, 0.0f, 0.35f);
@@ -1484,7 +1486,6 @@ public:
             }
         }
 
-        // Filtro de aire actualizado de forma continua para evitar clics al cruzar el umbral
         if (model != 4)
         {
             airLpState[0] += airLpCoeff * (compL - airLpState[0]);
@@ -1501,6 +1502,15 @@ public:
 
         compL *= makeupLin;
         compR *= makeupLin;
+
+        // Redondeo suave de transformador/válvula en salida para LA-2A y Mastering al exprimir a -40 dB
+        if (model == 1 || model == 2)
+        {
+            const float txDrive = (model == 1) ? 1.18f : 1.14f;
+            const float invTx   = 1.0f / txDrive;
+            compL = AnalogDspFast::fastTanh (compL * txDrive) * invTx;
+            compR = AnalogDspFast::fastTanh (compR * txDrive) * invTx;
+        }
 
         const float dryMix = 1.0f - wetMix;
         inL = inL * dryMix + compL * wetMix;
@@ -1520,8 +1530,8 @@ private:
 
         rmsSq[c] += rmsCoeff * (detLevel * detLevel - rmsSq[c]);
         const float rmsVal = std::sqrt (std::max (0.0f, rmsSq[c]));
-        const float effectiveLevel = isVariMu ? (0.65f * rmsVal + 0.35f * detLevel)
-                                              : ((model == 1) ? (0.45f * rmsVal + 0.55f * detLevel) : detLevel);
+        const float effectiveLevel = isVariMu ? (0.45f * rmsVal + 0.55f * detLevel)
+                                              : ((model == 1) ? (0.30f * rmsVal + 0.70f * detLevel) : detLevel);
 
         const float levelDb = AnalogDspFast::fastGainToDb (effectiveLevel + 1.0e-6f);
 
@@ -1534,12 +1544,17 @@ private:
         else
             overDb = diff;
 
-        const float effRatio = isVariMu ? (1.45f + std::clamp (overDb * 0.22f, 0.0f, 3.2f)) : ratio;
+        const float effRatio = isVariMu ? (1.55f + std::clamp (overDb * 0.24f, 0.0f, 3.4f)) : ratio;
         const float targetGrDb = overDb * (1.0f - 1.0f / effRatio);
 
-        const float crest = detLevel / (rmsVal + 1e-4f);
-        const float crestBlend = (model != 4) ? std::clamp ((crest - 2.2f) * 0.35f, 0.0f, 0.65f) : 0.0f;
-        const float effAtk = atkCoeff * (1.0f - crestBlend) + atkSlowCoeff * crestBlend;
+        // Solo 1176LN y Parallel Crush alargan ataque en transientes; LA-2A y Mastering mantienen respuesta natural
+        float effAtk = atkCoeff;
+        if (model == 0 || model == 4)
+        {
+            const float crest = detLevel / (rmsVal + 1e-4f);
+            const float crestBlend = (model == 0) ? std::clamp ((crest - 2.2f) * 0.35f, 0.0f, 0.65f) : 0.0f;
+            effAtk = atkCoeff * (1.0f - crestBlend) + atkSlowCoeff * crestBlend;
+        }
 
         if (targetGrDb > envFast[c])
             envFast[c] = effAtk * envFast[c] + (1.0f - effAtk) * targetGrDb;
@@ -1553,7 +1568,7 @@ private:
             else
                 envSlow[c] = relSlowCoeff * envSlow[c] + (1.0f - relSlowCoeff) * targetGrDb;
 
-            const float slowWeight = (model == 1) ? 0.52f : ((model == 0) ? 0.28f : 0.35f);
+            const float slowWeight = (model == 1) ? 0.50f : ((model == 0) ? 0.28f : 0.34f);
             return (1.0f - slowWeight) * envFast[c] + slowWeight * envSlow[c];
         }
 
@@ -1686,7 +1701,6 @@ public:
             smMatchGain += envCoeff * (rawMatch - smMatchGain);
         }
 
-        // Escala el match RMS con la intensidad para que al apagarse termine exactamente en 1.0 sin escalón
         const float effMatch = 1.0f + (smMatchGain - 1.0f) * std::min (1.0f, smIntensity * 2.0f);
         l = outL * effMatch;
         r = outR * effMatch;
@@ -1760,7 +1774,6 @@ public:
 
     void configureComps (int compType, float thresholdDb, bool useScFilter, bool linkStereo)
     {
-        // Paridad tonal entre 1x (Tracking) y 4x (Mixing HQ)
         mainComp4x.configure (compType, thresholdDb, useScFilter, linkStereo, true, false);
         parallelComp4x.configure (4, -24.0f, true, true, true, false);
 
@@ -1814,7 +1827,6 @@ public:
         if (! (s.eqOn || s.compOn || parallelActive || preampActive || bloomActive))
         {
             activeGrDb.store (0.0f);
-            // Mantiene el PDC clavado al sample en Logic Pro incluso con toda la consola en bypass
             if (s.hqOversampling)
             {
                 juce::dsp::AudioBlock<float> block (buffer);

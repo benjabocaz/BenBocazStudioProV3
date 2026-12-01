@@ -185,7 +185,7 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
 }
 
 //==============================================================================
-// AnalogVuMeter
+// AnalogVuMeter (Solo repinta cuando la aguja realmente se mueve: 0% en pausa)
 //==============================================================================
 AnalogVuMeter::AnalogVuMeter (BenBocazStudioProProcessor& proc) : processor (proc) { startTimerHz (30); }
 
@@ -197,8 +197,14 @@ void AnalogVuMeter::timerCallback()
     else
         target = juce::jmap (std::clamp (processor.getOutputVuDb(), -36.0f, 3.0f), -36.0f, 3.0f, 0.0f, 1.0f);
 
-    smoothedNeedle = smoothedNeedle * 0.72f + target * 0.28f;
-    repaint();
+    const float next = smoothedNeedle * 0.72f + target * 0.28f;
+    smoothedNeedle = (std::abs (next - target) < 0.0005f) ? target : next;
+
+    if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0012f)
+    {
+        lastPaintedNeedle = smoothedNeedle;
+        repaint();
+    }
 }
 
 void AnalogVuMeter::paint (juce::Graphics& g)
@@ -244,12 +250,49 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Studio4MicStagePad
+// Studio4MicStagePad (Repintado inteligente por cambios: 0% CPU/GPU en reposo)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
     : processor (proc), apvts (proc.apvts)
 {
     startTimerHz (24);
+}
+
+Studio4MicStagePad::VisualSnapshot Studio4MicStagePad::captureSnapshot() const
+{
+    VisualSnapshot s;
+    s.roomOn     = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
+    s.phaseSafe  = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
+    s.mainStereo = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
+    s.modeIdx    = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    s.roomIdx    = static_cast<int> (apvts.getRawParameterValue ("room")->load());
+    s.wallsLive  = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
+    s.sourceIdx  = static_cast<int> (apvts.getRawParameterValue ("source")->load());
+    s.monitorIdx = static_cast<int> (apvts.getRawParameterValue ("monitorType")->load());
+    s.soloIdx    = processor.getSoloStand();
+    s.pairSpread = apvts.getRawParameterValue ("pairSpread")->load();
+
+    s.x = { apvts.getRawParameterValue ("mic1X")->load(), apvts.getRawParameterValue ("mic2X")->load(),
+            apvts.getRawParameterValue ("mic3X")->load(), apvts.getRawParameterValue ("mic4X")->load() };
+    s.y = { apvts.getRawParameterValue ("mic1Y")->load(), apvts.getRawParameterValue ("mic2Y")->load(),
+            apvts.getRawParameterValue ("mic3Y")->load(), apvts.getRawParameterValue ("mic4Y")->load() };
+    s.g = { apvts.getRawParameterValue ("mic1Gain")->load(), apvts.getRawParameterValue ("mic2Gain")->load(),
+            apvts.getRawParameterValue ("mic3Gain")->load(), apvts.getRawParameterValue ("mic4Gain")->load() };
+    return s;
+}
+
+void Studio4MicStagePad::timerCallback()
+{
+    const auto cur = captureSnapshot();
+    if (cur.modeIdx == 0 && selectedStand == 0)
+        setSelectedStand (1);
+
+    if (! snapshotInitialized || cur.differsFrom (lastSnapshot))
+    {
+        lastSnapshot = cur;
+        snapshotInitialized = true;
+        repaint();
+    }
 }
 
 void Studio4MicStagePad::setSourceImage (int idx, const juce::Image& img)
@@ -287,7 +330,11 @@ void Studio4MicStagePad::setFarMicImage (int idx, const juce::Image& img)
 
 void Studio4MicStagePad::setSelectedStand (int idx)
 {
-    const int clamped = std::clamp (idx, 0, 3);
+    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    int clamped = std::clamp (idx, 0, 3);
+    if (modeIdx == 0 && clamped == 0)
+        clamped = 1;
+
     if (selectedStand != clamped)
     {
         selectedStand = clamped;
@@ -652,12 +699,13 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     };
 
     const float roomD = (roomIdx == 0) ? 12.5f : ((roomIdx == 1) ? 8.5f : 20.0f);
-    const int soloIdx = processor.getSoloStand();
+    const int rawSoloIdx = processor.getSoloStand();
+    const int effectiveSolo = (modeIdx == 0 && rawSoloIdx == 0) ? -1 : rawSoloIdx;
 
     for (int idx : order)
     {
         const float gain = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Gain")->load();
-        const bool mutedBySolo   = (soloIdx >= 0 && soloIdx != idx);
+        const bool mutedBySolo   = (effectiveSolo >= 0 && effectiveSolo != idx);
         const bool mutedByReverb = (modeIdx == 0 && idx == 0);
 
         if (gain <= 0.005f || mutedBySolo || mutedByReverb)
@@ -739,7 +787,8 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 
     if (roomIsOn)
     {
-        const juce::String selPfx = "mic" + juce::String (selectedStand + 1);
+        const int hudStand = (modeIdx == 0 && selectedStand == 0) ? 1 : selectedStand;
+        const juce::String selPfx = "mic" + juce::String (hudStand + 1);
         const float selX = apvts.getRawParameterValue (selPfx + "X")->load();
         const float selY = apvts.getRawParameterValue (selPfx + "Y")->load();
         const float selDist = juce::jmap (selY, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
@@ -751,11 +800,11 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         juce::Rectangle<float> hud (area.getRight() - 190.0f, area.getBottom() - 42.0f, 182.0f, 35.0f);
         g.setColour (juce::Colour (0xff120d09).withAlpha (0.88f));
         g.fillRoundedRectangle (hud, 4.0f);
-        g.setColour (cols[static_cast<size_t> (selectedStand)].withAlpha (0.85f));
+        g.setColour (cols[static_cast<size_t> (hudStand)].withAlpha (0.85f));
         g.drawRoundedRectangle (hud, 4.0f, 1.0f);
 
         g.setFont (juce::Font (juce::FontOptions (8.6f).withStyle ("Bold")));
-        g.drawText ("SELECTED: " + juce::String (selectedStand + 1) + ":" + baseNames[static_cast<size_t> (selectedStand)],
+        g.drawText ("SELECTED: " + juce::String (hudStand + 1) + ":" + baseNames[static_cast<size_t> (hudStand)],
                     hud.reduced (7.0f, 3.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setColour (juce::Colour (0xffe8dcc6));
         g.drawText ("DIST: " + juce::String (selDist, 1) + "m  |  PAN: " + panStr,
@@ -1025,7 +1074,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (irNameLbl);
 
     setupCombo (modeBox,      { "Reverb", "Re-Mic" }, modeLbl, "MODE");
-    setupCombo (chainBox,     { "EQ -> Comp -> Room/Ch", "Comp -> EQ -> Room/Ch", "Room -> EQ -> Comp -> Ch", "Room -> Comp -> EQ -> Ch", "Room/Ch -> Comp -> EQ" }, chainLbl, "ROUTING");
+    setupCombo (chainBox,     { "EQ-Comp -> Room/Ch", "Comp-EQ -> Room/Ch", "Room -> EQ-Comp-Ch", "Room -> Comp-EQ-Ch", "Room/Ch -> Comp-EQ" }, chainLbl, "ROUTING");
     setupCombo (vocalSrcBox,  { "Shure SM27", "Shure SM57", "Shure SM7B", "Generic LDC" }, vocalSrcLbl, "YOUR INPUT MIC");
     setupCombo (vocalTgtBox,  { "Sony C-800G", "Neumann TLM 103", "Aston Origin" }, vocalTgtLbl, "TARGET VOCAL MIC");
     setupCombo (sourceBox,    { "Vocals", "Drums", "Ensemble", "Monitors (Swedien)", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)" }, sourceLbl, "ROOM SOURCE");
@@ -1157,6 +1206,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     parAmtAtt     = std::make_unique<SliderAtt> (v, "parCompAmt", parAmtSlider);
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
+    updateModeVisuals (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load()));
     startTimerHz (15);
 }
 
@@ -1165,11 +1215,35 @@ BenBocazStudioProEditor::~BenBocazStudioProEditor() { setLookAndFeel (nullptr); 
 void BenBocazStudioProEditor::timerCallback()
 {
     bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
+
+    const bool hqState = hqModeBtn.getToggleState();
+    if (hqState != lastHqBtnState)
+        updateHqModeButtonText();
+
+    const int modeIdx = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load());
+    if (modeIdx != lastModeIdx)
+        updateModeVisuals (modeIdx);
 }
 
 void BenBocazStudioProEditor::updateHqModeButtonText()
 {
-    hqModeBtn.setButtonText (hqModeBtn.getToggleState() ? "MIXING 4x HQ" : "TRACKING 0ms");
+    lastHqBtnState = hqModeBtn.getToggleState();
+    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 4x HQ" : "TRACKING 0ms");
+}
+
+void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
+{
+    lastModeIdx = modeIdx;
+    const bool isReverb = (modeIdx == 0);
+    const float mainAlpha = isReverb ? 0.35f : 1.0f;
+
+    mic1SelBtn.setAlpha (mainAlpha);
+    mic1GainSlider.setAlpha (mainAlpha);
+    solo1Btn.setAlpha (mainAlpha);
+    mainStereoBtn.setAlpha (mainAlpha);
+
+    if (isReverb && roomPad.getSelectedStand() == 0)
+        roomPad.setSelectedStand (1);
 }
 
 void BenBocazStudioProEditor::updateSoloButtonsUI()
@@ -1206,10 +1280,13 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         setParam ("mic4X", x4); setParam ("mic4Y", y4); setParam ("mic4Gain", g4);
     };
 
-    // Base limpia antes de aplicar el preset
+    // Base limpia completa antes de aplicar cada preset (cero parámetros pegados del preset anterior)
     audioProcessor.setSoloStand (-1);
     updateSoloButtonsUI();
+    setParam ("bloomMode", 0.0f);
     setParam ("vocalModOn", 0.0f);
+    setParam ("vocalInGain", 0.0f);
+    setParam ("vocalOutGain", 0.0f);
     setParam ("roomOn", 1.0f);
     setParam ("roomDeMud", 0.0f);
     setParam ("mode", 1.0f);
@@ -1219,13 +1296,21 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("mainStereo", 0.0f);
     setParam ("pairSpread", 1.0f);
     setParam ("roomAirTail", 0.35f);
+    setParam ("chamberMix", 0.20f);
+    setParam ("chamberDecay", 0.72f);
+    setParam ("chamberPreDelay", 22.0f);
     setParam ("chamberWidth", 1.0f);
     setParam ("parCompOn", 0.0f);
+    setParam ("parCompAmt", 0.35f);
     setParam ("eqOn", 1.0f);
+    setParam ("eqHpf", 20.0f);
+    setParam ("eqLowFreq", 1.0f);  setParam ("eqLow", 0.0f);
+    setParam ("eqMidFreq", 1.0f);  setParam ("eqMid", 0.0f);
+    setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 0.0f);
     setParam ("compOn", 1.0f);
     setParam ("compMix", 1.0f);
+    setParam ("compScLink", 1.0f);
     setParam ("compScFilter", 0.0f);
-    setParam ("eqLow", 0.0f); setParam ("eqMid", 0.0f); setParam ("eqHigh", 0.0f); setParam ("eqHpf", 20.0f);
     setParam ("outputGain", 0.0f);
 
     switch (idx)
@@ -1358,7 +1443,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.12f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.58f, 0.78f, 0.62f, 0.58f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 16.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 95.0f);
-            setParam ("compType", 3.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.42f);
+            setParam ("compType", 3.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.42f); setParam ("compScFilter", 1.0f);
             break;
 
         case 13: // 14. Chorus Wide Loose (OTT + Room)
@@ -1369,7 +1454,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.18f, 0.72f, 0.0f, 0.52f, 0.42f, -0.92f, 0.68f, 0.68f, 0.92f, 0.86f, 0.68f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberWidth", 1.35f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
-            setParam ("compType", 3.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.35f);
+            setParam ("compType", 3.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.35f); setParam ("compScFilter", 1.0f);
             break;
 
         default: break;

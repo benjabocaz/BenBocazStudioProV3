@@ -924,7 +924,7 @@ void Studio4MicStagePad::mouseDown (const juce::MouseEvent& e)
     auto area = getLocalBounds().toFloat().reduced (2.0f);
     float dist = 0.0f;
     const int target = findTargetStand (e.position, area, dist, true);
-    if (dist >= 1e8f) return; // Escenario sin atriles visibles: no mover atriles ocultos
+    if (dist >= 1e8f) return;
 
     setSelectedStand (target);
     isDragging = true;
@@ -1033,8 +1033,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         "10. Guitar Cab Mono - Vintage Crunch",
         "11. Guitar Cab Stereo - Wide Shoegaze",
         "12. Bass Amp - Warm Studio Low End",
-        "13. Vocal Tight Doubler (OTT + Haas)",
-        "14. Chorus Wide Loose (OTT + Room)"
+        "13. Vocal Tight Doubler (Haas L/R)",
+        "14. Chorus Wide Loose (Organic Room)"
     }, 1);
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
@@ -1060,20 +1060,9 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     hqModeBtn.onClick = [this] { updateHqModeButtonText(); };
     addAndMakeVisible (hqModeBtn);
 
-    bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
-    bloomBtn.onClick = [this]
-    {
-        if (auto* param = audioProcessor.apvts.getParameter ("bloomMode"))
-        {
-            const int cur  = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load());
-            const int next = (cur + 1) % 3;
-            param->beginChangeGesture();
-            param->setValueNotifyingHost (param->convertTo0to1 (static_cast<float> (next)));
-            param->endChangeGesture();
-            bloomBtn.setBloomState (next);
-        }
-    };
-    addAndMakeVisible (bloomBtn);
+    tipsBtn.setClickingTogglesState (true);
+    tipsBtn.onClick = [this] { roomPad.setShowTipsOverlay (tipsBtn.getToggleState()); };
+    addAndMakeVisible (tipsBtn);
 
     expandStageBtn.setClickingTogglesState (true);
     expandStageBtn.onClick = [this]
@@ -1144,7 +1133,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (eqTubeBox,    { "Neve Class-A", "Pultec 12AX7", "API 2520", "SSL Clean" }, eqTubeLbl, "TUBE CIRCUIT");
     setupCombo (chamberBox,   { "Chamber 1 (Bright)", "Chamber 3 (Classic)", "Chamber 5 (Deep)", "Chamber 8 (Dense)", "Custom WAV IR" }, chamberLbl, "ECHO CHAMBER");
     setupCombo (eqTypeBox,    { "Neve 1073 (British)", "Pultec EQP-1A (Tube)", "API 550A (Punch)", "SSL 4000E (Clean)" }, eqTypeLbl, "EQ MODEL");
-    setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)", "OTT (3-Band)" }, compLbl, "COMP MODEL");
+    setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber" }, parRouteLbl, "PAR ROUTE");
 
     eqLowFreqBox.addItemList  ({ "60 Hz", "110 Hz", "220 Hz" }, 1);
@@ -1164,7 +1153,6 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupStandKnob (mic4GainSlider, mic4SelBtn, "4: FAR R",     3);
     updateSelectedStandButtonsUI (0);
 
-    // Enlace limpio de FAR L y FAR R: solo actúa en arrastre manual y respeta gestos AU de Logic
     auto beginFarLink = [this] (int standIdx, int partnerIdx)
     {
         roomPad.setSelectedStand (standIdx);
@@ -1258,7 +1246,6 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     compAtt       = std::make_unique<ComboAtt> (v, "compType", compBox);
     parRouteAtt   = std::make_unique<ComboAtt> (v, "parCompRoute", parRouteBox);
 
-    // Solo ajusta MAIN STEREO cuando el usuario elige manualmente en el menú (no en presets ni automatización)
     sourceBox.onUserPopupOpened = [this]
     {
         sourcePopupWasActive = true;
@@ -1328,8 +1315,6 @@ void BenBocazStudioProEditor::endLinkedFarGesture()
 
 void BenBocazStudioProEditor::timerCallback()
 {
-    bloomBtn.setBloomState (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("bloomMode")->load()));
-
     if (sourceBox.isPopupActive())
     {
         sourcePopupWasActive = true;
@@ -1429,10 +1414,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         setParam ("mic4X", x4); setParam ("mic4Y", y4); setParam ("mic4Gain", g4);
     };
 
-    // Base limpia completa antes de aplicar cada preset (cero parámetros pegados del preset anterior)
+    // Base limpia completa antes de aplicar cada preset
     audioProcessor.setSoloStand (-1);
     updateSoloButtonsUI();
-    setParam ("bloomMode", 0.0f);
     setParam ("vocalModOn", 0.0f);
     setParam ("vocalInGain", 0.0f);
     setParam ("vocalOutGain", 0.0f);
@@ -1473,7 +1457,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("roomAirTail", 0.42f);
             setMics (0.0f, 0.16f, 1.0f, -0.30f, 0.48f, 0.28f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.22f); setParam ("eqHpf", 85.0f); setParam ("eqHigh", 2.2f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 85.0f); setParam ("eqHigh", 2.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 1.0f);
             break;
 
@@ -1503,7 +1487,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("roomAirTail", 0.25f);
             setMics (0.0f, 0.12f, 1.05f, -0.22f, 0.42f, 0.18f, -0.45f, 0.70f, 0.0f, 0.45f, 0.70f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 18.0f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 95.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.10f); setParam ("eqHpf", 95.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
             break;
 
@@ -1520,7 +1504,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         case 5: // 06. Studio B - NS-10 Swedien Re-Mic
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("roomAirTail", 0.35f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.35f);
             setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.50f, 0.40f, -0.60f, 0.78f, 0.28f, 0.60f, 0.78f, 0.28f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.15f);
@@ -1587,26 +1571,26 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 12: // 13. Vocal Tight Doubler (OTT + Haas)
+        case 12: // 13. Vocal Tight Doubler (Haas L/R)
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("phaseAlign", 0.0f);
             setParam ("roomAirTail", 0.48f);
             setMics (0.0f, 0.12f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.58f, 0.78f, 0.62f, 0.58f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 16.0f);
-            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 95.0f);
-            setParam ("compType", 3.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.42f); setParam ("compScFilter", 1.0f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f); setParam ("eqHpf", 95.0f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 13: // 14. Chorus Wide Loose (OTT + Room)
+        case 13: // 14. Chorus Wide Loose (Organic Room)
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("phaseAlign", 0.0f);
             setParam ("pairSpread", 1.35f); setParam ("roomAirTail", 0.68f);
             setMics (0.0f, 0.18f, 0.72f, 0.0f, 0.52f, 0.42f, -0.92f, 0.68f, 0.68f, 0.92f, 0.86f, 0.68f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberWidth", 1.35f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
-            setParam ("compType", 3.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.35f); setParam ("compScFilter", 1.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.12f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
         default: break;
@@ -1838,8 +1822,8 @@ void BenBocazStudioProEditor::resized()
     snapCenterBtn.setBounds (362, 73, 106, 22);
     link34Btn.setBounds     (476, 73, 86,  22);
     centerSelBtn.setBounds  (570, 73, 92,  22);
-    hqModeBtn.setBounds     (818, 73, 132, 22);
-    bloomBtn.setBounds      (962, 71, 148, 26);
+    hqModeBtn.setBounds     (896, 73, 132, 22);
+    tipsBtn.setBounds       (1038, 73, 74,  22);
     expandStageBtn.setBounds(1120, 73, 110, 22);
 
     const bool showRacks = ! stageExpanded;

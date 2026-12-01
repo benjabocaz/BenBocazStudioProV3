@@ -304,7 +304,7 @@ private:
 
 struct MultiMicRoomConfig
 {
-    int modeIdx = 1;       // 0: Reverb (100% Wet Ocean Way), 1: Re-Mic
+    int modeIdx = 1;       // 0: Reverb (100% Wet), 1: Re-Mic
     int sourceIdx = 0;     // 0: Vocals, 1: Drums, 2: Ensemble, 3: Monitors, 4: Guitar Mono, 5: Guitar Stereo, 6: Bass Amp
     int roomIdx = 0;       // 0: Studio A (Shangri-La), 1: Studio B (Canyon), 2: Volcano (~20m)
     int wallsLive = 1;     // 0: Tight / Damped, 1: Live / Cedar Wood
@@ -348,7 +348,6 @@ public:
         preDelayInitialized = false;
         smPreDelaySamples = 0.0f;
         smSumNorm = 1.0f;
-        eqUpdateCounter = 0;
         wasRoomActive = false;
         wasChamberActive = false;
 
@@ -377,9 +376,9 @@ public:
         chamberFdn.prepare (sr);
 
         roomAmbComp.prepare (sr);
-        roomAmbComp.configure (4, -24.0f, true, true, false);
+        roomAmbComp.configure (3, -24.0f, true, true, false);
         chamberAmbComp.prepare (sr);
-        chamberAmbComp.configure (4, -24.0f, true, true, false);
+        chamberAmbComp.configure (3, -24.0f, true, true, false);
 
         roomWetCleaner.prepare (sr);
         chamberWetCleaner.prepare (sr);
@@ -457,7 +456,6 @@ public:
         erWritePos = 0;
         smoothInitialized = false;
         smSumNorm = 1.0f;
-        eqUpdateCounter = 0;
         pairDecorL.reset(); pairDecorL2.reset(); pairDecorR.reset(); pairDecorR2.reset();
         farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
         ensSpreadL.reset(); ensSpreadR.reset();
@@ -757,8 +755,7 @@ public:
             targetPanL[s] = std::cos (ang) * 1.414f;
             targetPanR[s] = std::sin (ang) * 1.414f;
 
-            // Con PHASE SAFE ON, alineamos la onda directa de los 4 atriles a 0 ms (cero comb filtering)
-            // Con PHASE SAFE OFF (FREE DELAY), conservan su vuelo acústico real en el aire
+            // PHASE SAFE ON: 0 ms en los 4 atriles (cero comb filtering)
             targetDelay[s] = cfg.phaseSafe ? 0.0f : ((distMeters[s] / speed) * fs);
         }
 
@@ -810,6 +807,8 @@ public:
             (dBack_CeilR / speed) * fs
         };
 
+        const int numSamples = buffer.getNumSamples();
+
         if (! smoothInitialized)
         {
             smDelay      = targetDelay;
@@ -832,15 +831,29 @@ public:
             roomLowShelf.setLowShelf (lowFreq, smLowDb);
             roomMidPeak.setPeak (midFreq, smMidDb, midQ);
             roomHighShelf.setHighShelf (highFreq, smHighDb);
-            eqUpdateCounter = 0;
             smoothInitialized = true;
         }
-        else if (roomOrWallChanged)
+        else
         {
-            roomLowShelf.setLowShelf (lowFreq, smLowDb);
-            roomMidPeak.setPeak (midFreq, smMidDb, midQ);
-            roomHighShelf.setHighShelf (highFreq, smHighDb);
-            eqUpdateCounter = 0;
+            // Actualización de EQ tonal de sala una vez por bloque (cero trigonométricas en el bucle de audio)
+            const float blockAlpha = 1.0f - std::exp (-static_cast<float> (numSamples) / (0.030f * fs));
+            const bool eqMoving = roomOrWallChanged
+                               || std::abs (targetLowDb  - smLowDb)  > 0.005f
+                               || std::abs (targetMidDb  - smMidDb)  > 0.005f
+                               || std::abs (targetHighDb - smHighDb) > 0.005f;
+            if (eqMoving)
+            {
+                smLowDb  += blockAlpha * (targetLowDb  - smLowDb);
+                smMidDb  += blockAlpha * (targetMidDb  - smMidDb);
+                smHighDb += blockAlpha * (targetHighDb - smHighDb);
+                if (std::abs (targetLowDb  - smLowDb)  <= 0.005f) smLowDb  = targetLowDb;
+                if (std::abs (targetMidDb  - smMidDb)  <= 0.005f) smMidDb  = targetMidDb;
+                if (std::abs (targetHighDb - smHighDb) <= 0.005f) smHighDb = targetHighDb;
+
+                roomLowShelf.setLowShelf (lowFreq, smLowDb);
+                roomMidPeak.setPeak (midFreq, smMidDb, midQ);
+                roomHighShelf.setHighShelf (highFreq, smHighDb);
+            }
         }
 
         const float pairW = std::clamp (cfg.pairSpread, 0.0f, 1.5f);
@@ -850,8 +863,6 @@ public:
                                            : ((rIdx == 1) ? 0.56f : 0.52f);
         const float airMin44 = (rIdx == 2) ? (wLive ? 0.12f : 0.24f) : 0.16f;
         const float airMaxCoeff     = std::pow (airMax44, srScale44k);
-        const float airMinCoeff     = std::pow (airMin44, srScale44k);
-        const float pairAirMinCoeff = std::pow (airMin44 * 0.85f, srScale44k);
         const float pairAirMaxCoeff = std::pow (airMax44 * 0.90f, srScale44k);
         const float mainAirMaxCoeff = std::pow (0.34f, srScale44k);
 
@@ -869,7 +880,6 @@ public:
 
         auto* left  = buffer.getWritePointer (0);
         auto* right = buffer.getWritePointer (1);
-        const int numSamples = buffer.getNumSamples();
         float dummyGr = 0.0f;
 
         for (int i = 0; i < numSamples; ++i)
@@ -894,31 +904,6 @@ public:
                 smEr2Samples[e2] += smoothCoeff * (targetEr2Samples[e2] - smEr2Samples[e2]);
 
             smSumNorm += smoothCoeff * (targetSumNorm - smSumNorm);
-
-            const bool eqMoving = (std::abs (targetLowDb  - smLowDb)  > 0.005f
-                                || std::abs (targetMidDb  - smMidDb)  > 0.005f
-                                || std::abs (targetHighDb - smHighDb) > 0.005f);
-            if (eqMoving)
-            {
-                smLowDb  += smoothCoeff * (targetLowDb  - smLowDb);
-                smMidDb  += smoothCoeff * (targetMidDb  - smMidDb);
-                smHighDb += smoothCoeff * (targetHighDb - smHighDb);
-                if ((eqUpdateCounter++ & 15) == 0)
-                {
-                    roomLowShelf.setLowShelf (lowFreq, smLowDb);
-                    roomMidPeak.setPeak (midFreq, smMidDb, midQ);
-                    roomHighShelf.setHighShelf (highFreq, smHighDb);
-                }
-            }
-            else if (smLowDb != targetLowDb || smMidDb != targetMidDb || smHighDb != targetHighDb)
-            {
-                smLowDb  = targetLowDb;
-                smMidDb  = targetMidDb;
-                smHighDb = targetHighDb;
-                roomLowShelf.setLowShelf (lowFreq, smLowDb);
-                roomMidPeak.setPeak (midFreq, smMidDb, midQ);
-                roomHighShelf.setHighShelf (highFreq, smHighDb);
-            }
 
             lfoPhaseL += lfoIncL;
             if (lfoPhaseL >= twoPi) lfoPhaseL -= twoPi;
@@ -1029,7 +1014,7 @@ public:
                 mainR += sR * smPanR[0] * g;
             }
 
-            // ATRIL 2: ROOM PAIR (Patrón Figura-8 realista: directo sólido de cerca + lóbulo trasero/sala)
+            // ATRIL 2: ROOM PAIR (Patrón Figura-8 realista)
             if (smGain[1] > 0.0005f)
             {
                 const float g = smGain[1] * 0.85f * smDirWeight[1];
@@ -1406,7 +1391,6 @@ private:
     bool preDelayInitialized = false;
     bool wasRoomActive = false;
     bool wasChamberActive = false;
-    int eqUpdateCounter = 0;
 
     float lastProxDb = -99.0f;
     float lastAirTail = -1.0f;

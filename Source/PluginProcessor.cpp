@@ -26,8 +26,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 4x HQ (OFF = Tracking 0ms)", true));
-    p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "bloomMode", "Bloom Mode", juce::StringArray { "OFF", "SUBTLE", "DEEP" }, 0));
 
     // Emulador de Micrófonos Vocales con Input y Output independientes
     p.push_back (std::make_unique<juce::AudioParameterBool> ("vocalModOn", "Vocal Mic Mod ON", false));
@@ -107,11 +105,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
         "eqHighFreq", "High Freq", juce::StringArray { "10 kHz", "12 kHz", "16 kHz" }, 1));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("eqHigh", "High (dB)", -12.0f, 12.0f, 0.0f));
 
-    // Compresor Principal (con 4to modo OTT) + Compresor Paralelo Dedicado
+    // Compresor Principal + Compresor Paralelo Dedicado
     p.push_back (std::make_unique<juce::AudioParameterBool> ("compOn", "Compressor Power", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "compType", "Comp Model", juce::StringArray {
-            "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)", "OTT (3-Band)"
+            "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compThresh", "Threshold (dB)", -40.0f, 0.0f, -16.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("compMix", "Comp Mix", 0.0f, 1.0f, 1.0f));
@@ -248,7 +246,6 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     if (! roomOn)
     {
         acousticEngine.notifyRoomBypassed();
-        // En modo Reverb (100% Wet), apagar Room no deja pasar señal seca (solo queda Chamber si está ON)
         if (modeIdx == 0)
             buffer.clear();
         return;
@@ -302,7 +299,6 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
     s.tubeCircuit    = static_cast<int> (apvts.getRawParameterValue ("eqTubeModel")->load());
     s.tubeDrive      = apvts.getRawParameterValue ("consoleDrive")->load();
     s.speakerBreakup = speakerBreakup;
-    s.bloomMode      = static_cast<int> (apvts.getRawParameterValue ("bloomMode")->load());
 
     consoleChain.processBlock (buffer, s);
 }
@@ -363,7 +359,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        // Piso físico de Pre-Delay: garantiza que la Chamber jamás suene antes que 1: MAIN
         float extraPreDelayMs = 0.0f;
         const bool mainActive = roomOn && (modeIdx == 1)
                                 && (apvts.getRawParameterValue ("mic1Gain")->load() > 0.005f)
@@ -383,7 +378,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
         if (order == 0 || order == 1)
         {
-            // 0: EQ-Comp -> Room/Ch | 1: Comp-EQ -> Room/Ch
             processConsoleStage (buffer, hasSpeaker, hqMode);
             processSourceVoicingStage (buffer, roomOn);
 
@@ -398,7 +392,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
         else if (order == 2 || order == 3)
         {
-            // 2: Room -> EQ-Comp-Ch | 3: Room -> Comp-EQ-Ch
             processSourceVoicingStage (buffer, roomOn);
 
             if (chamberActive)
@@ -413,7 +406,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
         else
         {
-            // 4: Room/Ch -> Comp-EQ
             processSourceVoicingStage (buffer, roomOn);
 
             if (chamberActive)

@@ -105,7 +105,8 @@ private:
 };
 
 //==============================================================================
-// Supresor Dinámico de Barro y Aspereza para Señal Wet (Estilo Soothe 0ms)
+// Supresor Dinámico Relativo de Barro y Aspereza para Señal Wet (Estilo Soothe 0ms)
+// Umbrales relativos a la envolvente seca: consistente en pistas suaves y fuertes
 //==============================================================================
 class WetDynamicCleaner
 {
@@ -138,26 +139,29 @@ public:
     {
         const float rCoeff = (dryRefLevel > refEnv) ? atkCoeff : relCoeff;
         refEnv += rCoeff * (dryRefLevel - refEnv);
-        const float activeGate = std::clamp (refEnv * 3.5f, 0.0f, 1.0f);
+        const float activeGate = std::clamp (refEnv * 24.0f, 0.0f, 1.0f);
+        const float invRefNorm = 1.0f / (refEnv + 0.035f);
+        const float mudThresh   = 0.005f + refEnv * 0.22f;
+        const float harshThresh = 0.004f + refEnv * 0.18f;
 
         auto cleanChannel = [&] (int ch, float& w) noexcept
         {
             const auto c = static_cast<size_t> (ch);
 
-            // 1. Control dinámico de barro (200 - 410 Hz)
+            // 1. Control dinámico relativo de barro (200 - 410 Hz)
             const float mudBand = mudLp.processSample (ch, mudHp.processSample (ch, w));
             const float absMud = std::abs (mudBand);
             mudEnv[c] += ((absMud > mudEnv[c]) ? atkCoeff : relCoeff) * (absMud - mudEnv[c]);
-            const float mudOver = std::max (0.0f, mudEnv[c] - 0.025f);
-            const float mudDuck = std::clamp (mudOver * 2.4f * activeGate, 0.0f, 0.38f);
+            const float mudOver = std::max (0.0f, mudEnv[c] - mudThresh);
+            const float mudDuck = std::clamp (mudOver * invRefNorm * 1.95f * activeGate, 0.0f, 0.36f);
             w -= mudBand * mudDuck;
 
-            // 2. Control dinámico de reflejos metálicos/ásperos (2.5 - 5.1 kHz)
+            // 2. Control dinámico relativo de reflejos metálicos/ásperos (2.5 - 5.1 kHz)
             const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, w));
             const float absHarsh = std::abs (harshBand);
             harshEnv[c] += ((absHarsh > harshEnv[c]) ? atkCoeff : relCoeff) * (absHarsh - harshEnv[c]);
-            const float harshOver = std::max (0.0f, harshEnv[c] - 0.020f);
-            const float harshDuck = std::clamp (harshOver * 2.2f * activeGate, 0.0f, 0.32f);
+            const float harshOver = std::max (0.0f, harshEnv[c] - harshThresh);
+            const float harshDuck = std::clamp (harshOver * invRefNorm * 1.85f * activeGate, 0.0f, 0.30f);
             w -= harshBand * harshDuck;
         };
 
@@ -174,7 +178,7 @@ private:
 };
 
 //==============================================================================
-// Hadamard FDN de 8 Líneas con Decaimiento en 2 Bandas (HF Damping + LF Decay)
+// Hadamard FDN de 8 Líneas con Decaimiento en 2 Bandas + LFO Parabólico fastSin
 //==============================================================================
 class HadamardFDN
 {
@@ -190,6 +194,10 @@ public:
         mask = bufSize - 1;
 
         for (auto& line : lines) line.assign (bufSize, 0.0f);
+        const float fs = static_cast<float> (sr);
+        for (size_t i = 0; i < NumLines; ++i)
+            lfoInc[i] = juce::MathConstants<float>::twoPi * lfoRates[i] / fs;
+
         reset();
     }
 
@@ -215,28 +223,29 @@ public:
         const float cutHz = std::clamp (lowDecayCutHz, 20.0f, 450.0f);
         hpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * cutHz / static_cast<float> (sr));
 
+        const float fs = static_cast<float> (sr);
         for (size_t i = 0; i < NumLines; ++i)
         {
-            baseDelaySamples[i] = std::clamp (delayMs[i] * 0.001f * static_cast<float> (sr),
+            baseDelaySamples[i] = std::clamp (delayMs[i] * 0.001f * fs,
                                               32.0f, static_cast<float> (bufSize - 64));
-            const float delaySec = baseDelaySamples[i] / static_cast<float> (sr);
+            const float delaySec = baseDelaySamples[i] / fs;
             lineGain[i] = std::min (0.988f, std::pow (10.0f, -3.0f * delaySec / rt60));
-            lfoInc[i] = juce::MathConstants<float>::twoPi * lfoRates[i] / static_cast<float> (sr);
         }
     }
 
     inline void processStereo (float inL, float inR, float& outL, float& outR) noexcept
     {
         const float oneMinusDamp = 1.0f - damp;
+        constexpr float twoPi = juce::MathConstants<float>::twoPi;
         std::array<float, NumLines> delayed {};
 
         for (size_t i = 0; i < NumLines; ++i)
         {
             lfoPhase[i] += lfoInc[i];
-            if (lfoPhase[i] > juce::MathConstants<float>::twoPi)
-                lfoPhase[i] -= juce::MathConstants<float>::twoPi;
+            if (lfoPhase[i] >= twoPi)
+                lfoPhase[i] -= twoPi;
 
-            const float d = baseDelaySamples[i] + std::sin (lfoPhase[i]) * modDepthSamples;
+            const float d = baseDelaySamples[i] + AnalogDspFast::fastSin (lfoPhase[i]) * modDepthSamples;
             const auto dInt = static_cast<size_t> (d);
             const float frac = d - static_cast<float> (dInt);
 
@@ -317,12 +326,28 @@ struct MultiMicRoomConfig
 class AcousticEngine
 {
 public:
+    // Tiempo real de vuelo (ms) desde la fuente hasta 1: MAIN
+    static float computeMainDirectDelayMs (int roomIdx, float mic1X, float mic1Y) noexcept
+    {
+        const int rIdx = std::clamp (roomIdx, 0, 2);
+        const float roomW = (rIdx == 0) ? 15.0f : ((rIdx == 1) ? 10.5f : 14.0f);
+        const float roomD = (rIdx == 0) ? 12.5f : ((rIdx == 1) ? 8.5f  : 20.0f);
+        const float depthFactor = juce::jmap (mic1Y, 0.0f, 1.0f, 0.55f, 1.0f);
+        const float mx = mic1X * (roomW * 0.44f) * depthFactor;
+        const float my = juce::jmap (mic1Y, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
+        return (std::hypot (mx, my) / 343.0f) * 1000.0f;
+    }
+
     void prepare (double sampleRate, int maxBlockSize)
     {
         sr = sampleRate > 0.0 ? sampleRate : 44100.0;
         const float fs = static_cast<float> (sr);
         smoothCoeff = 1.0f - std::exp (-1.0f / (0.030f * fs));
         smoothInitialized = false;
+        preDelayInitialized = false;
+        smPreDelaySamples = 0.0f;
+        smSumNorm = 1.0f;
+        eqUpdateCounter = 0;
 
         transFastCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
         transSlowCoeff = 1.0f - std::exp (-1.0f / (0.0280f * fs));
@@ -347,8 +372,12 @@ public:
         chamberDiffuser.prepare (sr);
         roomFdn.prepare (sr);
         chamberFdn.prepare (sr);
+
         roomAmbComp.prepare (sr);
+        roomAmbComp.configure (4, -24.0f, true, true, false);
         chamberAmbComp.prepare (sr);
+        chamberAmbComp.configure (4, -24.0f, true, true, false);
+
         roomWetCleaner.prepare (sr);
         chamberWetCleaner.prepare (sr);
 
@@ -378,7 +407,7 @@ public:
         roomBoomDip.prepare (sr);   roomBoomDip.setPeak (240.0f, -2.4f, 1.05f);
         roomSubHpf.prepare (sr);    roomSubHpf.setHighPass (48.0f, 0.7071f);
         deMudHpf.prepare (sr);      deMudHpf.setHighPass (165.0f, 0.7071f);
-        deMudDip.prepare (sr);      deMudDip.setPeak (275.0f, -4.5f, 1.1f);
+        deMudDip.prepare (sr);      deMudDip.setPeak (275.0f, -3.2f, 1.1f); // Calibrado para sumar con roomBoomDip
 
         chamberInHpf.prepare (sr);
         chamberInLpf.prepare (sr);
@@ -386,7 +415,7 @@ public:
         chamberBoomDip.prepare (sr);  chamberBoomDip.setPeak (240.0f, -2.2f, 1.05f);
         chamberSubHpf.prepare (sr);   chamberSubHpf.setHighPass (55.0f, 0.7071f);
         chamberDeMudHpf.prepare (sr); chamberDeMudHpf.setHighPass (165.0f, 0.7071f);
-        chamberDeMudDip.prepare (sr); chamberDeMudDip.setPeak (275.0f, -4.5f, 1.1f);
+        chamberDeMudDip.prepare (sr); chamberDeMudDip.setPeak (275.0f, -3.2f, 1.1f);
 
         juce::dsp::ProcessSpec spec;
         spec.sampleRate = sr;
@@ -395,6 +424,7 @@ public:
 
         preDelay.prepare (spec);
         customConvolver.prepare (spec);
+
         mainAirLpL = mainAirLpR = 0.0f;
         airLpL = airLpR = 0.0f;
         farAirLpL = farAirLpR = 0.0f;
@@ -403,9 +433,15 @@ public:
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
         smLowDb = smMidDb = smHighDb = 0.0f;
+
         lastProxDb = -99.0f;
         lastAirTail = -1.0f;
+        lastRoomProfileIdx = -1;
+        lastRoomProfileWalls = -1;
+        lastRoomProfileAir = -1.0f;
         lastChamberIdx = -1;
+        lastChamberFdnIdx = -1;
+        lastChamberFdnDecay = -1.0f;
         lastPhaseSrcIdx = -1;
         lfoPhaseL = 0.0f;
         lfoPhaseR = 1.5707963f;
@@ -419,6 +455,10 @@ public:
         erWritePos = 0;
         chErWritePos = 0;
         smoothInitialized = false;
+        preDelayInitialized = false;
+        smPreDelaySamples = 0.0f;
+        smSumNorm = 1.0f;
+        eqUpdateCounter = 0;
         pairDecorL.reset(); pairDecorL2.reset(); pairDecorR.reset(); pairDecorR2.reset();
         farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
         ensSpreadL.reset(); ensSpreadR.reset();
@@ -444,6 +484,8 @@ public:
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
         lastAirTail = -1.0f;
+        lastRoomProfileIdx = -1;
+        lastChamberFdnIdx = -1;
     }
 
     void loadCustomImpulseResponse (const juce::File& file)
@@ -522,6 +564,9 @@ public:
 
         float targetLowDb = 0.0f, targetMidDb = 0.0f, targetHighDb = 0.0f;
         float lowFreq = 125.0f, midFreq = 1350.0f, midQ = 0.95f, highFreq = 8500.0f;
+        float baseRt60 = 1.85f, damp = 0.35f, lfCutHz = 110.0f;
+        float erDampCoeff  = 0.22f;
+        float er2DampCoeff = 0.42f;
 
         if (rIdx == 0)
         {
@@ -529,8 +574,11 @@ public:
             targetLowDb  = wLive ?  1.8f :  0.3f;
             targetMidDb  = wLive ?  0.9f : -0.7f;
             targetHighDb = wLive ?  1.4f : -1.8f;
-            roomSubHpf.setHighPass (wLive ? 45.0f : 62.0f, 0.7071f);
-            roomBoomDip.setPeak (235.0f, wLive ? -1.8f : -3.2f, 1.05f);
+            baseRt60     = wLive ? 1.85f : 0.95f;
+            damp         = wLive ? 0.25f : 0.62f;
+            lfCutHz      = wLive ? 95.0f : 185.0f;
+            erDampCoeff  = wLive ? 0.16f : 0.54f;
+            er2DampCoeff = wLive ? 0.36f : 0.68f;
         }
         else if (rIdx == 1)
         {
@@ -538,8 +586,11 @@ public:
             targetLowDb  = wLive ?  1.0f : -0.6f;
             targetMidDb  = wLive ?  2.1f :  0.7f;
             targetHighDb = wLive ?  0.4f : -2.6f;
-            roomSubHpf.setHighPass (wLive ? 54.0f : 70.0f, 0.72f);
-            roomBoomDip.setPeak (260.0f, wLive ? -2.2f : -3.6f, 1.15f);
+            baseRt60     = wLive ? 1.05f : 0.52f;
+            damp         = wLive ? 0.32f : 0.68f;
+            lfCutHz      = wLive ? 115.0f : 210.0f;
+            erDampCoeff  = wLive ? 0.24f : 0.62f;
+            er2DampCoeff = wLive ? 0.48f : 0.74f;
         }
         else
         {
@@ -549,8 +600,6 @@ public:
                 targetLowDb  =  2.5f;
                 targetMidDb  =  1.3f;
                 targetHighDb =  1.8f;
-                roomSubHpf.setHighPass (40.0f, 0.7071f);
-                roomBoomDip.setPeak (220.0f, -2.0f, 1.0f);
             }
             else
             {
@@ -558,32 +607,7 @@ public:
                 targetLowDb  =  1.4f;
                 targetMidDb  =  0.6f;
                 targetHighDb = -1.4f;
-                roomSubHpf.setHighPass (52.0f, 0.72f);
-                roomBoomDip.setPeak (235.0f, -2.8f, 1.05f);
             }
-        }
-
-        float baseRt60 = 1.85f, damp = 0.35f, lfCutHz = 110.0f;
-        float erDampCoeff  = 0.22f;
-        float er2DampCoeff = 0.42f;
-        if (rIdx == 0)
-        {
-            baseRt60     = wLive ? 1.85f : 0.95f;
-            damp         = wLive ? 0.25f : 0.62f;
-            lfCutHz      = wLive ? 95.0f : 185.0f;
-            erDampCoeff  = wLive ? 0.16f : 0.54f;
-            er2DampCoeff = wLive ? 0.36f : 0.68f;
-        }
-        else if (rIdx == 1)
-        {
-            baseRt60     = wLive ? 1.05f : 0.52f;
-            damp         = wLive ? 0.32f : 0.68f;
-            lfCutHz      = wLive ? 115.0f : 210.0f;
-            erDampCoeff  = wLive ? 0.24f : 0.62f;
-            er2DampCoeff = wLive ? 0.48f : 0.74f;
-        }
-        else
-        {
             baseRt60     = wLive ? 2.65f : 1.38f;
             damp         = wLive ? 0.19f : 0.50f;
             lfCutHz      = wLive ? 85.0f : 140.0f;
@@ -591,16 +615,39 @@ public:
             er2DampCoeff = wLive ? 0.28f : 0.56f;
         }
 
-        const float effRt60 = baseRt60 * (0.92f + airTail * 0.22f);
-        const float effDamp = std::clamp (damp - airTail * 0.14f, 0.08f, 0.85f);
+        // Caché: solo recalcula filtros estáticos de sala y perfil FDN cuando cambia Sala, Paredes o Air/Tail
+        const bool roomOrWallChanged = (rIdx != lastRoomProfileIdx || wLive != lastRoomProfileWalls);
+        if (roomOrWallChanged)
+        {
+            if (rIdx == 0)
+            {
+                roomSubHpf.setHighPass (wLive ? 45.0f : 62.0f, 0.7071f);
+                roomBoomDip.setPeak (235.0f, wLive ? -1.8f : -3.2f, 1.05f);
+            }
+            else if (rIdx == 1)
+            {
+                roomSubHpf.setHighPass (wLive ? 54.0f : 70.0f, 0.72f);
+                roomBoomDip.setPeak (260.0f, wLive ? -2.2f : -3.6f, 1.15f);
+            }
+            else
+            {
+                roomSubHpf.setHighPass (wLive ? 40.0f : 52.0f, wLive ? 0.7071f : 0.72f);
+                roomBoomDip.setPeak (wLive ? 220.0f : 235.0f, wLive ? -2.0f : -2.8f, wLive ? 1.0f : 1.05f);
+            }
+        }
 
-        const auto& activeDelays = (rIdx == 0) ? studioADelays : ((rIdx == 1) ? studioBDelays : volcanoDelays);
-        roomFdn.setProfile (activeDelays, effRt60, effDamp, wLive ? 0.48f : 0.22f, lfCutHz);
+        if (roomOrWallChanged || std::abs (airTail - lastRoomProfileAir) > 0.004f)
+        {
+            const float effRt60 = baseRt60 * (0.92f + airTail * 0.22f);
+            const float effDamp = std::clamp (damp - airTail * 0.14f, 0.08f, 0.85f);
+            const auto& activeDelays = (rIdx == 0) ? studioADelays : ((rIdx == 1) ? studioBDelays : volcanoDelays);
+            roomFdn.setProfile (activeDelays, effRt60, effDamp, wLive ? 0.48f : 0.22f, lfCutHz);
+            lastRoomProfileIdx   = rIdx;
+            lastRoomProfileWalls = wLive;
+            lastRoomProfileAir   = airTail;
+        }
 
         const float roomDiffAmt = wLive ? (rIdx == 2 ? 0.54f : 0.46f) : (rIdx == 2 ? 0.32f : 0.24f);
-
-        if (cfg.roomParallelCrush)
-            roomAmbComp.configure (4, -24.0f, true, true, false);
 
         const float roomW = (rIdx == 0) ? 15.0f : ((rIdx == 1) ? 10.5f : 14.0f);
         const float roomD = (rIdx == 0) ? 12.5f : ((rIdx == 1) ? 8.5f  : 20.0f);
@@ -609,7 +656,6 @@ public:
         const float wallRef = (rIdx == 2) ? (wLive ? 0.80f : 0.48f)
                                           : (wLive ? 0.72f : 0.40f);
         const float wallRef2 = wallRef * (wLive ? 0.58f : 0.40f);
-
         const float critDistM = roomD * (wLive ? 0.24f : 0.42f);
 
         float srcHeightZ = 1.25f;
@@ -628,6 +674,9 @@ public:
         const float micHeightZ = 1.45f;
         const float fs = static_cast<float> (sr);
 
+        // Protección: en modo Reverb (100% Wet) ignorar Solo sobre 1: MAIN para evitar silencio total
+        const int effectiveSolo = (cfg.modeIdx == 0 && cfg.soloStandIdx == 0) ? -1 : cfg.soloStandIdx;
+
         std::array<float, 4> distMeters {};
         std::array<float, 4> targetPanL {}, targetPanR {};
         std::array<float, 4> targetDelay {};
@@ -642,9 +691,8 @@ public:
 
         for (size_t s = 0; s < 4; ++s)
         {
-            // En modo Reverb (Ocean Way 100% Wet), se silencia 1: MAIN para entregar solo mics de ambiente
             const bool mutedByReverb = (cfg.modeIdx == 0 && s == 0);
-            const bool mutedBySolo   = (cfg.soloStandIdx >= 0 && cfg.soloStandIdx != static_cast<int> (s));
+            const bool mutedBySolo   = (effectiveSolo >= 0 && effectiveSolo != static_cast<int> (s));
             targetGain[s] = (mutedBySolo || mutedByReverb) ? 0.0f : cfg.micGain[s];
             totalGainSum += targetGain[s];
             targetMicY[s] = cfg.micY[s];
@@ -679,10 +727,12 @@ public:
             targetPanL[s] = std::cos (ang) * 1.414f;
             targetPanR[s] = std::sin (ang) * 1.414f;
 
-            targetDelay[s] = (distMeters[s] / speed) * fs;
+            // En PHASE SAFE, 1: MAIN alinea su toma directa a 0 ms (cero desfase / apto para buses paralelos)
+            // En FREE DELAY, 1: MAIN conserva su tiempo físico de vuelo (y la Chamber suma ese piso a su Pre-Delay)
+            targetDelay[s] = (s == 0 && cfg.phaseSafe) ? 0.0f : ((distMeters[s] / speed) * fs);
         }
 
-        const float sumNorm = (totalGainSum > 1.15f) ? (1.0f / std::sqrt (totalGainSum * 0.86f)) : 1.0f;
+        const float targetSumNorm = (totalGainSum > 1.15f) ? (1.0f / std::sqrt (totalGainSum * 0.86f)) : 1.0f;
 
         if (sumW > 0.001f) { avgMx /= sumW; avgMy /= sumW; }
         else               { avgMx = 0.0f;  avgMy = roomD * 0.25f; }
@@ -741,6 +791,7 @@ public:
             smAmbWeight = targetAmbWeight;
             smErSamples = targetErSamples;
             smEr2Samples = targetEr2Samples;
+            smSumNorm = targetSumNorm;
             smLowDb = targetLowDb;
             smMidDb = targetMidDb;
             smHighDb = targetHighDb;
@@ -763,6 +814,7 @@ public:
 
         const float mainCloseAmbFloor = wLive ? 0.11f : 0.02f;
         constexpr float reMicUnityMakeup = 1.38f;
+        constexpr float twoPi = juce::MathConstants<float>::twoPi;
         const float oneMinusErDamp  = 1.0f - erDampCoeff;
         const float oneMinusEr2Damp = 1.0f - er2DampCoeff;
         const float oneMinusTransF  = 1.0f - transFastCoeff;
@@ -790,23 +842,32 @@ public:
             for (size_t e2 = 0; e2 < 8; ++e2)
                 smEr2Samples[e2] += smoothCoeff * (targetEr2Samples[e2] - smEr2Samples[e2]);
 
+            smSumNorm += smoothCoeff * (targetSumNorm - smSumNorm);
+
+            // Suavizado del EQ de sala a tasa de control (cada 16 muestras) para ahorrar CPU
             const float nextLow  = smLowDb  + smoothCoeff * (targetLowDb  - smLowDb);
             const float nextMid  = smMidDb  + smoothCoeff * (targetMidDb  - smMidDb);
             const float nextHigh = smHighDb + smoothCoeff * (targetHighDb - smHighDb);
-            if (std::abs (nextLow - smLowDb) > 0.002f || std::abs (nextMid - smMidDb) > 0.002f || std::abs (nextHigh - smHighDb) > 0.002f)
+            const bool eqMoving = (std::abs (nextLow - smLowDb) > 0.002f
+                                || std::abs (nextMid - smMidDb) > 0.002f
+                                || std::abs (nextHigh - smHighDb) > 0.002f);
+            if (eqMoving)
             {
                 smLowDb = nextLow;
                 smMidDb = nextMid;
                 smHighDb = nextHigh;
-                roomLowShelf.setLowShelf (lowFreq, smLowDb);
-                roomMidPeak.setPeak (midFreq, smMidDb, midQ);
-                roomHighShelf.setHighShelf (highFreq, smHighDb);
+                if ((eqUpdateCounter++ & 15) == 0)
+                {
+                    roomLowShelf.setLowShelf (lowFreq, smLowDb);
+                    roomMidPeak.setPeak (midFreq, smMidDb, midQ);
+                    roomHighShelf.setHighShelf (highFreq, smHighDb);
+                }
             }
 
             lfoPhaseL += lfoIncL;
-            if (lfoPhaseL > juce::MathConstants<float>::twoPi) lfoPhaseL -= juce::MathConstants<float>::twoPi;
+            if (lfoPhaseL >= twoPi) lfoPhaseL -= twoPi;
             lfoPhaseR += lfoIncR;
-            if (lfoPhaseR > juce::MathConstants<float>::twoPi) lfoPhaseR -= juce::MathConstants<float>::twoPi;
+            if (lfoPhaseR >= twoPi) lfoPhaseR -= twoPi;
 
             const float dryL = left[i];
             const float dryR = right[i];
@@ -878,7 +939,7 @@ public:
             float mainL = 0.0f, mainR = 0.0f;
             float ambL  = 0.0f, ambR  = 0.0f;
 
-            // ATRIL 1: MAIN (activo en Re-Mic; se apaga suavemente a 0 en modo Reverb 100% Wet)
+            // ATRIL 1: MAIN
             if (smGain[0] > 0.0005f)
             {
                 const float g = smGain[0] * smDirWeight[0];
@@ -948,7 +1009,7 @@ public:
             {
                 const float g = smGain[2] * 0.78f * smDirWeight[2];
                 const float ambW = smAmbWeight[2];
-                const float modL = cfg.phaseSafe ? 0.0f : (std::sin (lfoPhaseL) * modDepthSamps);
+                const float modL = cfg.phaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseL) * modDepthSamps);
                 const float dFarL = smDelay[2] + modL;
 
                 const float dirMonoL = 0.65f * readFrac (erBufL, dFarL) + 0.35f * readFrac (erBufR, dFarL);
@@ -972,7 +1033,7 @@ public:
             {
                 const float g = smGain[3] * 0.78f * smDirWeight[3];
                 const float ambW = smAmbWeight[3];
-                const float modR = cfg.phaseSafe ? 0.0f : (std::sin (lfoPhaseR) * modDepthSamps);
+                const float modR = cfg.phaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseR) * modDepthSamps);
                 const float dFarR = smDelay[3] + modR;
 
                 const float dirMonoR = 0.35f * readFrac (erBufL, dFarR) + 0.65f * readFrac (erBufR, dFarR);
@@ -1022,9 +1083,8 @@ public:
             if (cfg.roomParallelCrush && cfg.roomParallelAmt > 0.001f)
                 roomAmbComp.processStereoSample (ambL, ambR, cfg.roomParallelAmt, dummyGr);
 
-            // En Re-Mic suma MAIN + ambiente; en Reverb (100% Wet) smGain[0] va a 0 suavemente sin clics
-            const float mixL = (mainL + ambL) * sumNorm;
-            const float mixR = (mainR + ambR) * sumNorm;
+            const float mixL = (mainL + ambL) * smSumNorm;
+            const float mixR = (mainR + ambR) * smSumNorm;
 
             left[i]  = mixL * polaritySign * reMicUnityMakeup;
             right[i] = mixR * polaritySign * reMicUnityMakeup;
@@ -1050,16 +1110,25 @@ public:
         scratchBuffer.copyFrom (0, 0, feedBuffer, 0, 0, numSamples);
         scratchBuffer.copyFrom (1, 0, feedBuffer, 1, 0, numSamples);
 
-        const float delaySamples = std::clamp (preDelayMs * 0.001f * static_cast<float> (sr), 0.0f, 47999.0f);
-        preDelay.setDelay (delaySamples);
-
-        for (int ch = 0; ch < 2; ++ch)
+        // Pre-Delay suavizado muestra a muestra (cero clics al arrastrar 1: MAIN o mover PRE-DELAY)
+        const float targetDelaySamples = std::clamp (preDelayMs * 0.001f * static_cast<float> (sr), 0.0f, 65530.0f);
+        if (! preDelayInitialized)
         {
-            auto* data = scratchBuffer.getWritePointer (ch);
+            smPreDelaySamples = targetDelaySamples;
+            preDelayInitialized = true;
+        }
+
+        {
+            auto* pL = scratchBuffer.getWritePointer (0);
+            auto* pR = scratchBuffer.getWritePointer (1);
             for (int i = 0; i < numSamples; ++i)
             {
-                preDelay.pushSample (ch, data[i]);
-                data[i] = preDelay.popSample (ch);
+                smPreDelaySamples += smoothCoeff * (targetDelaySamples - smPreDelaySamples);
+                preDelay.setDelay (smPreDelaySamples);
+                preDelay.pushSample (0, pL[i]);
+                pL[i] = preDelay.popSample (0);
+                preDelay.pushSample (1, pR[i]);
+                pR[i] = preDelay.popSample (1);
             }
         }
 
@@ -1129,8 +1198,15 @@ public:
             static constexpr std::array<float, 4> chamberMod   { 0.32f, 0.52f, 0.45f, 1.15f };
 
             const size_t idx = static_cast<size_t> (cIdx);
-            chamberFdn.setProfile (chamberDelays[idx], naturalRt60[idx] * decayNorm,
-                                   chamberDamp[idx], chamberMod[idx], chamberLfCut[idx]);
+
+            // Caché: solo recalcula el perfil FDN de la cámara si cambia modelo o decay
+            if (cIdx != lastChamberFdnIdx || std::abs (decayNorm - lastChamberFdnDecay) > 0.003f)
+            {
+                chamberFdn.setProfile (chamberDelays[idx], naturalRt60[idx] * decayNorm,
+                                       chamberDamp[idx], chamberMod[idx], chamberLfCut[idx]);
+                lastChamberFdnIdx   = cIdx;
+                lastChamberFdnDecay = decayNorm;
+            }
 
             const float fs = static_cast<float> (sr);
             const std::array<float, 4> tapL {
@@ -1170,9 +1246,6 @@ public:
                 chErWritePos = (chErWritePos + 1) & chErMask;
             }
         }
-
-        if (chamberParallelCrush && parallelAmt > 0.001f)
-            chamberAmbComp.configure (4, -24.0f, true, true, false);
 
         const auto* fL = feedBuffer.getReadPointer (0);
         const auto* fR = feedBuffer.getReadPointer (1);
@@ -1244,9 +1317,19 @@ private:
     float ambTransSlowL = 0.0f, ambTransSlowR = 0.0f;
 
     float smLowDb = 0.0f, smMidDb = 0.0f, smHighDb = 0.0f;
+    float smSumNorm = 1.0f;
+    float smPreDelaySamples = 0.0f;
+    bool preDelayInitialized = false;
+    int eqUpdateCounter = 0;
+
     float lastProxDb = -99.0f;
     float lastAirTail = -1.0f;
+    int lastRoomProfileIdx = -1;
+    int lastRoomProfileWalls = -1;
+    float lastRoomProfileAir = -1.0f;
     int lastChamberIdx = -1;
+    int lastChamberFdnIdx = -1;
+    float lastChamberFdnDecay = -1.0f;
     int lastPhaseSrcIdx = -1;
 
     float lfoPhaseL = 0.0f, lfoPhaseR = 1.5707963f;
@@ -1272,7 +1355,7 @@ private:
     HadamardFDN roomFdn, chamberFdn;
     VintageCompressor roomAmbComp, chamberAmbComp;
 
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> preDelay { 48000 };
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> preDelay { 65536 };
     juce::dsp::Convolution customConvolver;
     std::atomic<bool> customIRLoaded { false };
     juce::String loadedIRName { "No IR Loaded" };

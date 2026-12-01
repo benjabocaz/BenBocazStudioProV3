@@ -1002,7 +1002,250 @@ private:
 };
 
 //==============================================================================
-// Compresor Vintage Inteligente (Feedback Auténtico + Air Comp + Perceptual SC)
+// Compresor Multibanda OTT de 3 Bandas (Crossover LR4 Coherente en Fase)
+// Downward + Upward simultáneo con Noise Floor Gate protegido
+//==============================================================================
+class OttMultibandComp
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+        const float fs = static_cast<float> (sr);
+
+        svfLowA.setCutoff      (sr, 92.0f);
+        svfLowB_lp.setCutoff   (sr, 92.0f);
+        svfLowB_hp.setCutoff   (sr, 92.0f);
+        svfHighA.setCutoff     (sr, 2500.0f);
+        svfHighB_lp.setCutoff  (sr, 2500.0f);
+        svfHighB_hp.setCutoff  (sr, 2500.0f);
+        svfLowPhaseAp.setCutoff(sr, 2500.0f);
+
+        // Constantes de tiempo diferenciadas por banda (Low / Mid / High)
+        static constexpr std::array<float, 3> rmsMs { 18.0f, 8.0f, 5.0f };
+        static constexpr std::array<float, 3> atkMs { 35.0f, 18.0f, 10.0f };
+        static constexpr std::array<float, 3> relMs { 240.0f, 180.0f, 130.0f };
+
+        for (size_t b = 0; b < 3; ++b)
+        {
+            rmsCoeff[b] = 1.0f - std::exp (-1.0f / (0.001f * rmsMs[b] * fs));
+            atkCoeff[b] = std::exp (-1.0f / (0.001f * atkMs[b] * fs));
+            relCoeff[b] = std::exp (-1.0f / (0.001f * relMs[b] * fs));
+        }
+
+        reset();
+    }
+
+    void reset()
+    {
+        svfLowA.reset(); svfLowB_lp.reset(); svfLowB_hp.reset();
+        svfHighA.reset(); svfHighB_lp.reset(); svfHighB_hp.reset();
+        svfLowPhaseAp.reset();
+        for (size_t b = 0; b < 3; ++b)
+        {
+            rmsSq[b].fill (0.0f);
+            gainStateDb[b].fill (0.0f);
+        }
+    }
+
+    void configure (float thresholdDb, bool useScFilter, bool linkStereo)
+    {
+        thresh = thresholdDb;
+        scFilterOn = useScFilter;
+        stereoLinked = linkStereo;
+
+        downThr[0] = thresh - 3.0f + (scFilterOn ? 4.0f : 0.0f);
+        downThr[1] = thresh - 1.5f;
+        downThr[2] = thresh - 5.5f;
+
+        upThr[0]   = thresh - 14.0f;
+        upThr[1]   = thresh - 13.0f;
+        upThr[2]   = thresh - 16.0f;
+
+        globalMakeupDb = std::clamp ((-thresh - 14.0f) * 0.40f, 0.0f, 12.0f);
+    }
+
+    inline void processStereoSample (float& inL, float& inR, float wetMix, float& frameMaxGr) noexcept
+    {
+        std::array<float, 3> bL {}, bR {};
+        splitChannel (0, inL, bL[0], bL[1], bL[2]);
+        splitChannel (1, inR, bR[0], bR[1], bR[2]);
+
+        static constexpr std::array<float, 3> downSlope { 1.0f - 1.0f / 10.0f, 1.0f - 1.0f / 8.0f, 1.0f - 1.0f / 12.0f };
+        static constexpr std::array<float, 3> upSlope   { 1.0f - 1.0f / 3.8f,  1.0f - 1.0f / 4.2f, 1.0f - 1.0f / 4.5f  };
+        static constexpr std::array<float, 3> maxUpDb   { 10.5f, 12.0f, 13.5f };
+        static constexpr std::array<float, 3> bandPostDb{ 1.2f,  1.8f,  3.6f  };
+
+        float outL = 0.0f;
+        float outR = 0.0f;
+        float maxBandGr = 0.0f;
+
+        for (size_t b = 0; b < 3; ++b)
+        {
+            if (stereoLinked)
+            {
+                const float det = std::max (std::abs (bL[b]), std::abs (bR[b]));
+                const float gDb = computeBandGainDb (b, 0, det, downSlope[b], upSlope[b], maxUpDb[b]);
+                const float gLin = std::exp (0.1151292546f * (gDb + bandPostDb[b] + globalMakeupDb));
+                outL += bL[b] * gLin;
+                outR += bR[b] * gLin;
+                const float gr = std::max (0.0f, -gDb);
+                if (gr > maxBandGr) maxBandGr = gr;
+            }
+            else
+            {
+                const float gDbL = computeBandGainDb (b, 0, std::abs (bL[b]), downSlope[b], upSlope[b], maxUpDb[b]);
+                const float gDbR = computeBandGainDb (b, 1, std::abs (bR[b]), downSlope[b], upSlope[b], maxUpDb[b]);
+                outL += bL[b] * std::exp (0.1151292546f * (gDbL + bandPostDb[b] + globalMakeupDb));
+                outR += bR[b] * std::exp (0.1151292546f * (gDbR + bandPostDb[b] + globalMakeupDb));
+                const float gr = std::max (std::max (0.0f, -gDbL), std::max (0.0f, -gDbR));
+                if (gr > maxBandGr) maxBandGr = gr;
+            }
+        }
+
+        const float dryMix = 1.0f - wetMix;
+        inL = inL * dryMix + outL * wetMix;
+        inR = inR * dryMix + outR * wetMix;
+
+        if (maxBandGr > frameMaxGr)
+            frameMaxGr = maxBandGr;
+    }
+
+private:
+    // Etapa Butterworth 2do orden TPT-SVF (dos en cascada = LR4; AP2 = fase exacta LR4)
+    struct Butt2TptSvf
+    {
+        static constexpr float k = 1.41421356237f;
+
+        void setCutoff (double sampleRate, float freqHz)
+        {
+            const float f = std::clamp (freqHz, 20.0f, static_cast<float> (sampleRate * 0.42));
+            const float g = std::tan (juce::MathConstants<float>::pi * f / static_cast<float> (sampleRate));
+            a1 = 1.0f / (1.0f + g * (g + k));
+            a2 = g * a1;
+            a3 = g * a2;
+        }
+
+        void reset() { ic1.fill (0.0f); ic2.fill (0.0f); }
+
+        inline void processLpHp (size_t c, float v0, float& lp, float& hp) noexcept
+        {
+            const float v3 = v0 - ic2[c];
+            const float v1 = a1 * ic1[c] + a2 * v3;
+            const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
+            ic1[c] = 2.0f * v1 - ic1[c];
+            ic2[c] = 2.0f * v2 - ic2[c];
+            lp = v2;
+            hp = v0 - k * v1 - v2;
+        }
+
+        inline float processLp (size_t c, float v0) noexcept
+        {
+            const float v3 = v0 - ic2[c];
+            const float v1 = a1 * ic1[c] + a2 * v3;
+            const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
+            ic1[c] = 2.0f * v1 - ic1[c];
+            ic2[c] = 2.0f * v2 - ic2[c];
+            return v2;
+        }
+
+        inline float processHp (size_t c, float v0) noexcept
+        {
+            const float v3 = v0 - ic2[c];
+            const float v1 = a1 * ic1[c] + a2 * v3;
+            const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
+            ic1[c] = 2.0f * v1 - ic1[c];
+            ic2[c] = 2.0f * v2 - ic2[c];
+            return v0 - k * v1 - v2;
+        }
+
+        inline float processAp (size_t c, float v0) noexcept
+        {
+            const float v3 = v0 - ic2[c];
+            const float v1 = a1 * ic1[c] + a2 * v3;
+            const float v2 = ic2[c] + a2 * ic1[c] + a3 * v3;
+            ic1[c] = 2.0f * v1 - ic1[c];
+            ic2[c] = 2.0f * v2 - ic2[c];
+            return v0 - (2.0f * k) * v1;
+        }
+
+        float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        std::array<float, 2> ic1 { 0.0f, 0.0f }, ic2 { 0.0f, 0.0f };
+    };
+
+    inline void splitChannel (size_t c, float x, float& low, float& mid, float& high) noexcept
+    {
+        float lp1 = 0.0f, hp1 = 0.0f;
+        svfLowA.processLpHp (c, x, lp1, hp1);
+        const float lowPre  = svfLowB_lp.processLp (c, lp1);
+        const float midHigh = svfLowB_hp.processHp (c, hp1);
+
+        float lp2 = 0.0f, hp2 = 0.0f;
+        svfHighA.processLpHp (c, midHigh, lp2, hp2);
+        mid  = svfHighB_lp.processLp (c, lp2);
+        high = svfHighB_hp.processHp (c, hp2);
+
+        // Alineación de fase exacta de la banda grave con el cruce de 2.5 kHz
+        low  = svfLowPhaseAp.processAp (c, lowPre);
+    }
+
+    inline float computeBandGainDb (size_t b, size_t c, float absVal,
+                                    float dSlope, float uSlope, float maxUp) noexcept
+    {
+        rmsSq[b][c] += rmsCoeff[b] * (absVal * absVal - rmsSq[b][c]);
+        const float rmsVal = std::sqrt (std::max (0.0f, rmsSq[b][c]));
+        const float effVal = 0.65f * rmsVal + 0.35f * absVal;
+        const float lvlDb  = 8.685889638f * std::log (effVal + 1e-6f);
+
+        // 1. Compresión hacia abajo (Downward) con rodilla suave de 4 dB
+        float downGr = 0.0f;
+        const float diff = lvlDb - downThr[b];
+        constexpr float knee = 4.0f;
+        if (2.0f * diff >= -knee)
+        {
+            const float overDb = (2.0f * std::abs (diff) <= knee)
+                ? (diff + knee * 0.5f) * (diff + knee * 0.5f) / (2.0f * knee)
+                : diff;
+            downGr = overDb * dSlope;
+        }
+
+        // 2. Compresión hacia arriba (Upward) con Noise Floor Gate suave (-60 a -46 dB)
+        float upBoost = 0.0f;
+        if (lvlDb < upThr[b] && lvlDb > -60.0f)
+        {
+            const float gNorm = std::clamp ((lvlDb + 60.0f) * (1.0f / 14.0f), 0.0f, 1.0f);
+            const float gate  = gNorm * gNorm * (3.0f - 2.0f * gNorm);
+            const float underDb = upThr[b] - lvlDb;
+            upBoost = std::min (underDb * uSlope, maxUp) * gate;
+        }
+
+        const float targetDb = upBoost - downGr;
+        const float coeff = (targetDb < gainStateDb[b][c]) ? atkCoeff[b] : relCoeff[b];
+        gainStateDb[b][c] = coeff * gainStateDb[b][c] + (1.0f - coeff) * targetDb;
+        return gainStateDb[b][c];
+    }
+
+    double sr = 44100.0;
+    float thresh = -16.0f;
+    float globalMakeupDb = 0.0f;
+    bool scFilterOn = false, stereoLinked = true;
+
+    Butt2TptSvf svfLowA, svfLowB_lp, svfLowB_hp;
+    Butt2TptSvf svfHighA, svfHighB_lp, svfHighB_hp;
+    Butt2TptSvf svfLowPhaseAp;
+
+    std::array<float, 3> rmsCoeff { 0.002f, 0.004f, 0.006f };
+    std::array<float, 3> atkCoeff { 0.99f,  0.98f,  0.97f  };
+    std::array<float, 3> relCoeff { 0.999f, 0.998f, 0.997f };
+    std::array<float, 3> downThr  { -19.0f, -17.5f, -21.5f };
+    std::array<float, 3> upThr    { -30.0f, -29.0f, -32.0f };
+
+    std::array<std::array<float, 2>, 3> rmsSq       {{ { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f } }};
+    std::array<std::array<float, 2>, 3> gainStateDb {{ { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f } }};
+};
+
+//==============================================================================
+// Compresor Vintage Inteligente + 4to Modo OTT (Feedback + Air Comp + Perceptual SC)
 //==============================================================================
 class VintageCompressor
 {
@@ -1020,6 +1263,7 @@ public:
         percepMidPeak.setPeak (3000.0f, 2.6f, 0.85f);
         optoEmph.prepare (sr);
         optoEmph.setHighShelf (2800.0f, 3.2f);
+        ott.prepare (sr);
 
         rmsCoeff = 1.0f - std::exp (-1.0f / (0.012f * fs));
         airLpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 9500.0f / fs);
@@ -1038,9 +1282,11 @@ public:
         percepSubHp.reset();
         percepMidPeak.reset();
         optoEmph.reset();
+        ott.reset();
         gainReductionDb.store (0.0f);
     }
 
+    // compType: 0 = 1176LN, 1 = LA-2A, 2 = Mastering (Tube), 3 = OTT (3-Band), 4 = Parallel Crush
     void configure (int compType, float thresholdDb, bool useScFilter, bool linkStereo,
                     bool enableHarmonicGrit = true, bool /*unusedLookahead*/ = false)
     {
@@ -1062,13 +1308,18 @@ public:
             kneeDb = 7.0f; isFeedback = true; isOpto = true; isVariMu = false;
             makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.28f, 0.0f, 9.0f);
         }
-        else if (compType == 2) // Mastering (Vari-Mu Tube)
+        else if (compType == 2) // Mastering (Vari-Mu Tube — Volumen emparejado con 1176 / LA-2A)
         {
             ratio = 2.0f; attackMs = 16.0f; relFastMs = 145.0f; relSlowMs = 420.0f;
             kneeDb = 9.5f; isFeedback = false; isOpto = true; isVariMu = true;
-            makeupDb = std::clamp ((-thresholdDb - 10.0f) * 0.22f, 0.0f, 7.0f);
+            makeupDb = std::clamp ((-thresholdDb - 9.0f) * 0.33f, 0.0f, 10.5f);
         }
-        else // Parallel Crush
+        else if (compType == 3) // OTT (3-Band Downward + Upward)
+        {
+            ott.configure (thresholdDb, useScFilter, linkStereo);
+            return;
+        }
+        else // 4: Parallel Crush
         {
             ratio = 14.0f; attackMs = 0.22f; relFastMs = 40.0f; relSlowMs = 120.0f;
             kneeDb = 2.0f; isFeedback = true; isOpto = true; isVariMu = false;
@@ -1085,6 +1336,12 @@ public:
 
     inline void processStereoSample (float& inL, float& inR, float wetMix, float& frameMaxGr) noexcept
     {
+        if (model == 3)
+        {
+            ott.processStereoSample (inL, inR, wetMix, frameMaxGr);
+            return;
+        }
+
         float srcL = isFeedback ? fbOut[0] : inL;
         float srcR = isFeedback ? fbOut[1] : inR;
 
@@ -1132,7 +1389,7 @@ public:
         if (allowGrit && avgGr > 0.25f)
         {
             const float grit = std::clamp (avgGr * 0.025f, 0.0f, 0.35f);
-            if (model == 0 || model == 3)
+            if (model == 0 || model == 4)
             {
                 const float g = 1.0f + grit * 1.35f;
                 const float norm = 1.0f / (1.0f + grit * 0.95f);
@@ -1149,7 +1406,7 @@ public:
         }
 
         // Compensación Dinámica de Aire (Anti-opacidad sobre 9.5 kHz proporcional a GR)
-        if (avgGr > 0.3f && model != 3)
+        if (avgGr > 0.3f && model != 4)
         {
             airLpState[0] += airLpCoeff * (compL - airLpState[0]);
             airLpState[1] += airLpCoeff * (compR - airLpState[1]);
@@ -1200,7 +1457,7 @@ private:
 
         // Ataque inteligente por Crest Factor: protege pegada en golpes súper rápidos
         const float crest = detLevel / (rmsVal + 1e-4f);
-        const float crestBlend = (model != 3) ? std::clamp ((crest - 2.2f) * 0.35f, 0.0f, 0.65f) : 0.0f;
+        const float crestBlend = (model != 4) ? std::clamp ((crest - 2.2f) * 0.35f, 0.0f, 0.65f) : 0.0f;
         const float effAtk = atkCoeff * (1.0f - crestBlend) + atkSlowCoeff * crestBlend;
 
         if (targetGrDb > envFast[c])
@@ -1237,6 +1494,7 @@ private:
     std::array<float, 2> fbOut   { 0.0f, 0.0f };
     std::array<float, 2> airLpState { 0.0f, 0.0f };
     StereoBiquad scHpf, percepSubHp, percepMidPeak, optoEmph;
+    OttMultibandComp ott;
     std::atomic<float> gainReductionDb { 0.0f };
 };
 
@@ -1406,10 +1664,10 @@ public:
     void configureComps (int compType, float thresholdDb, bool useScFilter, bool linkStereo)
     {
         mainComp4x.configure (compType, thresholdDb, useScFilter, linkStereo, true, false);
-        parallelComp4x.configure (3, -24.0f, true, true, true, false);
+        parallelComp4x.configure (4, -24.0f, true, true, true, false);
 
         mainComp1x.configure (compType, thresholdDb, useScFilter, linkStereo, false, false);
-        parallelComp1x.configure (3, -24.0f, true, true, false, false);
+        parallelComp1x.configure (4, -24.0f, true, true, false, false);
     }
 
     struct ChainSettings

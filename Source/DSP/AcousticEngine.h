@@ -215,7 +215,6 @@ public:
         const float cutHz = std::clamp (lowDecayCutHz, 20.0f, 450.0f);
         hpCoeff = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * cutHz / static_cast<float> (sr));
 
-        const float invDamp = 1.0f - damp;
         for (size_t i = 0; i < NumLines; ++i)
         {
             baseDelaySamples[i] = std::clamp (delayMs[i] * 0.001f * static_cast<float> (sr),
@@ -223,7 +222,6 @@ public:
             const float delaySec = baseDelaySamples[i] / static_cast<float> (sr);
             lineGain[i] = std::min (0.988f, std::pow (10.0f, -3.0f * delaySec / rt60));
             lfoInc[i] = juce::MathConstants<float>::twoPi * lfoRates[i] / static_cast<float> (sr);
-            (void) invDamp;
         }
     }
 
@@ -296,7 +294,7 @@ private:
 
 struct MultiMicRoomConfig
 {
-    int modeIdx = 1;       // 0: Reverb, 1: Re-Mic
+    int modeIdx = 1;       // 0: Reverb (100% Wet Ocean Way), 1: Re-Mic
     int sourceIdx = 0;     // 0: Vocals, 1: Drums, 2: Ensemble, 3: Monitors, 4: Guitar Mono, 5: Guitar Stereo, 6: Bass Amp
     int roomIdx = 0;       // 0: Studio A (Shangri-La), 1: Studio B (Canyon), 2: Volcano (~20m)
     int wallsLive = 1;     // 0: Tight / Damped, 1: Live / Cedar Wood
@@ -602,7 +600,7 @@ public:
         const float roomDiffAmt = wLive ? (rIdx == 2 ? 0.54f : 0.46f) : (rIdx == 2 ? 0.32f : 0.24f);
 
         if (cfg.roomParallelCrush)
-            roomAmbComp.configure (3, -24.0f, true, true, false);
+            roomAmbComp.configure (4, -24.0f, true, true, false);
 
         const float roomW = (rIdx == 0) ? 15.0f : ((rIdx == 1) ? 10.5f : 14.0f);
         const float roomD = (rIdx == 0) ? 12.5f : ((rIdx == 1) ? 8.5f  : 20.0f);
@@ -644,8 +642,10 @@ public:
 
         for (size_t s = 0; s < 4; ++s)
         {
-            const bool mutedBySolo = (cfg.soloStandIdx >= 0 && cfg.soloStandIdx != static_cast<int> (s));
-            targetGain[s] = mutedBySolo ? 0.0f : cfg.micGain[s];
+            // En modo Reverb (Ocean Way 100% Wet), se silencia 1: MAIN para entregar solo mics de ambiente
+            const bool mutedByReverb = (cfg.modeIdx == 0 && s == 0);
+            const bool mutedBySolo   = (cfg.soloStandIdx >= 0 && cfg.soloStandIdx != static_cast<int> (s));
+            targetGain[s] = (mutedBySolo || mutedByReverb) ? 0.0f : cfg.micGain[s];
             totalGainSum += targetGain[s];
             targetMicY[s] = cfg.micY[s];
 
@@ -878,7 +878,7 @@ public:
             float mainL = 0.0f, mainR = 0.0f;
             float ambL  = 0.0f, ambR  = 0.0f;
 
-            // ATRIL 1: MAIN
+            // ATRIL 1: MAIN (activo en Re-Mic; se apaga suavemente a 0 en modo Reverb 100% Wet)
             if (smGain[0] > 0.0005f)
             {
                 const float g = smGain[0] * smDirWeight[0];
@@ -1022,38 +1022,33 @@ public:
             if (cfg.roomParallelCrush && cfg.roomParallelAmt > 0.001f)
                 roomAmbComp.processStereoSample (ambL, ambR, cfg.roomParallelAmt, dummyGr);
 
+            // En Re-Mic suma MAIN + ambiente; en Reverb (100% Wet) smGain[0] va a 0 suavemente sin clics
             const float mixL = (mainL + ambL) * sumNorm;
             const float mixR = (mainR + ambR) * sumNorm;
 
-            if (cfg.modeIdx == 0)
-            {
-                left[i]  = (dryL + mixL * 0.55f * polaritySign) * 0.92f;
-                right[i] = (dryR + mixR * 0.55f * polaritySign) * 0.92f;
-            }
-            else
-            {
-                left[i]  = mixL * polaritySign * reMicUnityMakeup;
-                right[i] = mixR * polaritySign * reMicUnityMakeup;
-            }
+            left[i]  = mixL * polaritySign * reMicUnityMakeup;
+            right[i] = mixR * polaritySign * reMicUnityMakeup;
 
             erWritePos = (erWritePos + 1) & erMask;
         }
     }
 
-    void processChamber (juce::AudioBuffer<float>& mainBuffer,
+    void processChamber (const juce::AudioBuffer<float>& feedBuffer,
+                         juce::AudioBuffer<float>& outputBuffer,
                          juce::AudioBuffer<float>& scratchBuffer,
                          bool enabled, int chamberIdx, float sendMix,
                          float decayNorm, float preDelayMs, float stereoWidth,
                          bool deMudOn, bool chamberParallelCrush, float parallelAmt)
     {
-        if (! enabled || sendMix <= 0.001f || mainBuffer.getNumChannels() < 2) return;
+        if (! enabled || sendMix <= 0.001f || feedBuffer.getNumChannels() < 2 || outputBuffer.getNumChannels() < 2)
+            return;
 
-        const int numSamples = mainBuffer.getNumSamples();
+        const int numSamples = outputBuffer.getNumSamples();
         if (scratchBuffer.getNumChannels() < 2 || scratchBuffer.getNumSamples() < numSamples)
             scratchBuffer.setSize (2, numSamples, false, false, true);
 
-        scratchBuffer.copyFrom (0, 0, mainBuffer, 0, 0, numSamples);
-        scratchBuffer.copyFrom (1, 0, mainBuffer, 1, 0, numSamples);
+        scratchBuffer.copyFrom (0, 0, feedBuffer, 0, 0, numSamples);
+        scratchBuffer.copyFrom (1, 0, feedBuffer, 1, 0, numSamples);
 
         const float delaySamples = std::clamp (preDelayMs * 0.001f * static_cast<float> (sr), 0.0f, 47999.0f);
         preDelay.setDelay (delaySamples);
@@ -1070,7 +1065,7 @@ public:
 
         if (chamberIdx == 4 && customIRLoaded.load())
         {
-            juce::dsp::AudioBlock<float> block (scratchBuffer);
+            juce::dsp::AudioBlock<float> block (scratchBuffer.getArrayOfWritePointers(), 2, static_cast<size_t> (numSamples));
             juce::dsp::ProcessContextReplacing<float> ctx (block);
             customConvolver.process (ctx);
         }
@@ -1177,17 +1172,19 @@ public:
         }
 
         if (chamberParallelCrush && parallelAmt > 0.001f)
-            chamberAmbComp.configure (3, -24.0f, true, true, false);
+            chamberAmbComp.configure (4, -24.0f, true, true, false);
 
+        const auto* fL = feedBuffer.getReadPointer (0);
+        const auto* fR = feedBuffer.getReadPointer (1);
         auto* sL = scratchBuffer.getWritePointer (0);
         auto* sR = scratchBuffer.getWritePointer (1);
-        auto* mL = mainBuffer.getWritePointer (0);
-        auto* mR = mainBuffer.getWritePointer (1);
+        auto* mL = outputBuffer.getWritePointer (0);
+        auto* mR = outputBuffer.getWritePointer (1);
         float dummyGr = 0.0f;
 
         for (int i = 0; i < numSamples; ++i)
         {
-            const float dryRef = 0.5f * (std::abs (mL[i]) + std::abs (mR[i]));
+            const float dryRef = 0.5f * (std::abs (fL[i]) + std::abs (fR[i]));
             float cL = chamberBoomDip.processSample (0, chamberSubHpf.processSample (0, sL[i]));
             float cR = chamberBoomDip.processSample (1, chamberSubHpf.processSample (1, sR[i]));
 

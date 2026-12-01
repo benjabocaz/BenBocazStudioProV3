@@ -344,7 +344,7 @@ public:
         fizzLowState.fill (0.0f);
         fizzHighState.fill (0.0f);
         fizzEnv.fill (0.0f);
-        prevSample.fill (0.0f);
+        slewState.fill (0.0f);
         sagEnv.fill (0.0f);
         dcIn.fill (0.0f);
         dcOut.fill (0.0f);
@@ -375,13 +375,11 @@ public:
         const float coreFlux = 0.65f * satFlux + 0.35f * hystState[c];
         const float hystDiff = (x - fluxState[c]);
 
-        const float dx = x - prevSample[c];
-        prevSample[c] = x;
-
         float y = x;
 
         if (circuit == 0) // NEVE CLASS-A (std::tanh preservado por fidelidad armónica)
         {
+            slewState[c] = x;
             const float pre = 1.0f + d * 1.48f;
             const float xFed = (x + lows * (0.18f * d) + coreFlux * (0.20f * d) + hystDiff * (0.05f * d)) * pre;
             const float bias = 0.068f * d + 0.038f * d * sagEnv[c];
@@ -391,6 +389,7 @@ public:
         }
         else if (circuit == 1) // PULTEC 12AX7 (std::tanh / std::atan preservados por rodilla valvular)
         {
+            slewState[c] = x;
             const float sag = 1.0f / (1.0f + sagEnv[c] * 0.32f * d);
             const float pre = (1.0f + d * 1.40f) * sag;
             const float cathodeShift = 0.075f * d * sagEnv[c];
@@ -404,13 +403,14 @@ public:
 
             y = (shaped + cathodeShift * 0.28f + highs * (0.05f * d)) / (1.0f + d * 1.30f);
         }
-        else if (circuit == 2) // API 2520 (Slew Limiter escalado exactamente para 1x y 4x)
+        else if (circuit == 2) // API 2520 (Integrador continuo de Slew Limiter calibrado para 1x y 4x)
         {
             const float pre = 1.0f + d * 1.55f;
             const float maxSlew = juce::jmap (d, 0.0f, 1.0f, 1.15f, 0.40f);
-            const float dxScaled = dx * slewScale;
-            const float slewLim = AnalogDspFast::fastTanh (dxScaled / maxSlew) * maxSlew * invSlewScale;
-            const float xSlew = (x - dx) + slewLim;
+            const float dx = x - slewState[c];
+            const float slewLim = AnalogDspFast::fastTanh ((dx * slewScale) / maxSlew) * maxSlew * invSlewScale;
+            slewState[c] += slewLim;
+            const float xSlew = slewState[c];
 
             const float xFed = (xSlew - lows * (0.05f * d) + mids * (0.22f * d) + coreFlux * (0.15f * d)) * pre;
             const float shaped = xFed / std::sqrt (1.0f + 0.60f * xFed * xFed);
@@ -418,6 +418,7 @@ public:
         }
         else // SSL CLEAN
         {
+            slewState[c] = x;
             const float pre = 1.0f + d * 0.80f;
             const float xIn = (x + hystDiff * (0.03f * d)) * pre;
             const float shaped = 0.55f * AnalogDspFast::fastTanh (xIn)
@@ -459,7 +460,7 @@ private:
     float sagAtkCoeff = 0.002f, sagRelCoeff = 0.00012f;
     float dcCoeff = 0.9998f;
     float slewScale = 1.0f, invSlewScale = 1.0f;
-    std::array<float, 2> lowState {}, midState {}, highState {}, fluxState {}, hystState {}, prevSample {};
+    std::array<float, 2> lowState {}, midState {}, highState {}, fluxState {}, hystState {}, slewState {};
     std::array<float, 2> fizzLowState {}, fizzHighState {}, fizzEnv {};
     std::array<float, 2> sagEnv {}, dcIn {}, dcOut {};
 };
@@ -1073,7 +1074,7 @@ private:
 
 //==============================================================================
 // Compresor Multibanda OTT de 3 Bandas (Crossover LR4 Coherente en Fase)
-// Downward + Upward simultáneo con Noise Floor Gate y rango musical calibrado
+// Downward + Upward simultáneo con zona muerta segura de 6 dB y Noise Floor Gate
 //==============================================================================
 class OttMultibandComp
 {
@@ -1127,10 +1128,10 @@ public:
         downThr[1] = thresh;
         downThr[2] = thresh - 3.5f;
 
-        // Umbrales Upward anclados a zona musical real + profundidad gobernada por THRESHOLD
-        upThr[0] = -30.0f;
-        upThr[1] = -28.0f;
-        upThr[2] = -34.0f;
+        // Umbrales Upward anclados a zona musical real y siempre >= 6 dB debajo de downThr (nunca se cruzan)
+        static constexpr std::array<float, 3> baseUpThr { -30.0f, -28.0f, -34.0f };
+        for (size_t b = 0; b < 3; ++b)
+            upThr[b] = std::max (-52.0f, std::min (baseUpThr[b], downThr[b] - 6.0f));
 
         upDepth   = std::clamp (-thresh / 16.0f, 0.0f, 1.25f);
         postScale = std::clamp (-thresh / 14.0f, 0.0f, 1.0f);
@@ -1364,6 +1365,7 @@ public:
     void configure (int compType, float thresholdDb, bool useScFilter, bool linkStereo,
                     bool enableHarmonicGrit = true, bool /*unusedLookahead*/ = false)
     {
+        const bool switchedToOtt = (compType == 3 && model != 3);
         model = compType;
         thresh = thresholdDb;
         scFilterOn = useScFilter;
@@ -1390,6 +1392,8 @@ public:
         }
         else if (compType == 3) // OTT (3-Band Downward + Upward)
         {
+            if (switchedToOtt)
+                ott.reset();
             ott.configure (thresholdDb, useScFilter, linkStereo);
             return;
         }
@@ -1459,9 +1463,11 @@ public:
         fbOut[1] = compR;
 
         const float avgGr = 0.5f * (grL + grR);
+
+        // Rampa continua desde 0 en el umbral (sin micro-escalones)
         if (allowGrit && avgGr > 0.25f)
         {
-            const float grit = std::clamp (avgGr * 0.025f, 0.0f, 0.35f);
+            const float grit = std::clamp ((avgGr - 0.25f) * 0.025f, 0.0f, 0.35f);
             if (model == 0 || model == 4)
             {
                 const float g = 1.0f + grit * 1.35f;
@@ -1478,15 +1484,19 @@ public:
             }
         }
 
-        if (avgGr > 0.3f && model != 4)
+        // Filtro de aire actualizado de forma continua para evitar clics al cruzar el umbral
+        if (model != 4)
         {
             airLpState[0] += airLpCoeff * (compL - airLpState[0]);
             airLpState[1] += airLpCoeff * (compR - airLpState[1]);
-            const float airL = compL - airLpState[0];
-            const float airR = compR - airLpState[1];
-            const float airBoost = std::clamp (avgGr * 0.024f, 0.0f, 0.22f);
-            compL += airL * airBoost;
-            compR += airR * airBoost;
+            if (avgGr > 0.3f)
+            {
+                const float airL = compL - airLpState[0];
+                const float airR = compR - airLpState[1];
+                const float airBoost = std::clamp ((avgGr - 0.3f) * 0.024f, 0.0f, 0.22f);
+                compL += airL * airBoost;
+                compR += airR * airBoost;
+            }
         }
 
         compL *= makeupLin;
@@ -1570,7 +1580,7 @@ private:
 };
 
 //==============================================================================
-// Balanceador Tonal Adaptativo de 4 Bandas (Congelado bajo -50 dB + Loudness Match)
+// Balanceador Tonal Adaptativo de 4 Bandas (Congelado bajo -50 dB + Fade-Out Limpio)
 //==============================================================================
 class AdaptiveBloomStage
 {
@@ -1615,6 +1625,8 @@ public:
         if (smIntensity < 0.0005f && bloomMode <= 0)
         {
             smIntensity = 0.0f;
+            smMatchGain = 1.0f;
+            smBandGain.fill (1.0f);
             return;
         }
 
@@ -1630,7 +1642,6 @@ public:
         const float instLevel = 0.5f * (std::abs (l) + std::abs (r));
         totalEnv += envCoeff * (instLevel - totalEnv);
 
-        // Solo actualiza la adaptación sobre -50 dB (~0.00316); en pausas congela suavemente las bandas
         if (totalEnv >= 0.00316f)
         {
             const std::array<float, 4> e {
@@ -1660,7 +1671,6 @@ public:
         {
             for (size_t k = 0; k < 4; ++k)
                 smBandGain[k] += modeSmoothCoeff * (1.0f - smBandGain[k]);
-            smMatchGain += modeSmoothCoeff * (1.0f - smMatchGain);
         }
 
         const float outL = b0L * smBandGain[0] + b1L * smBandGain[1] + b2L * smBandGain[2] + b3L * smBandGain[3];
@@ -1676,8 +1686,10 @@ public:
             smMatchGain += envCoeff * (rawMatch - smMatchGain);
         }
 
-        l = outL * smMatchGain;
-        r = outR * smMatchGain;
+        // Escala el match RMS con la intensidad para que al apagarse termine exactamente en 1.0 sin escalón
+        const float effMatch = 1.0f + (smMatchGain - 1.0f) * std::min (1.0f, smIntensity * 2.0f);
+        l = outL * effMatch;
+        r = outR * effMatch;
     }
 
 private:
@@ -1773,9 +1785,8 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, const ChainSettings& s)
     {
-        if (buffer.getNumChannels() < 2) return;
+        if (buffer.getNumChannels() < 2 || buffer.getNumSamples() <= 0) return;
 
-        // Reseteo limpio al alternar 1x <-> 4x en vivo para evitar estados dormidos/clics
         if (! hqInitialized)
         {
             lastHqActive = s.hqOversampling;
@@ -1803,6 +1814,13 @@ public:
         if (! (s.eqOn || s.compOn || parallelActive || preampActive || bloomActive))
         {
             activeGrDb.store (0.0f);
+            // Mantiene el PDC clavado al sample en Logic Pro incluso con toda la consola en bypass
+            if (s.hqOversampling)
+            {
+                juce::dsp::AudioBlock<float> block (buffer);
+                oversampling.processSamplesUp (block);
+                oversampling.processSamplesDown (block);
+            }
             return;
         }
 

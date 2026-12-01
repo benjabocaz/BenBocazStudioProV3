@@ -29,7 +29,7 @@ class AnalogVuMeter : public juce::Component, private juce::Timer
 {
 public:
     explicit AnalogVuMeter (BenBocazStudioProProcessor& proc);
-    void setShowGainReduction (bool gr) { showGR = gr; repaint(); }
+    void setShowGainReduction (bool gr) { showGR = gr; lastPaintedNeedle = -1.0f; repaint(); }
     bool isShowingGainReduction() const { return showGR; }
 
     void paint (juce::Graphics& g) override;
@@ -38,6 +38,7 @@ private:
     void timerCallback() override;
     BenBocazStudioProProcessor& processor;
     float smoothedNeedle = 0.0f;
+    float lastPaintedNeedle = -1.0f;
     bool showGR = false;
 };
 
@@ -73,7 +74,34 @@ public:
     void mouseUp (const juce::MouseEvent& e) override;
 
 private:
-    void timerCallback() override { repaint(); }
+    struct VisualSnapshot
+    {
+        bool roomOn = true, phaseSafe = true, mainStereo = false;
+        int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0, soloIdx = -1;
+        float pairSpread = 1.0f;
+        std::array<float, 4> x {}, y {}, g {};
+
+        bool differsFrom (const VisualSnapshot& o) const noexcept
+        {
+            if (roomOn != o.roomOn || phaseSafe != o.phaseSafe || mainStereo != o.mainStereo
+                || modeIdx != o.modeIdx || roomIdx != o.roomIdx || wallsLive != o.wallsLive
+                || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloIdx != o.soloIdx
+                || std::abs (pairSpread - o.pairSpread) > 0.001f)
+                return true;
+
+            for (size_t i = 0; i < 4; ++i)
+            {
+                if (std::abs (x[i] - o.x[i]) > 0.0005f
+                    || std::abs (y[i] - o.y[i]) > 0.0005f
+                    || std::abs (g[i] - o.g[i]) > 0.001f)
+                    return true;
+            }
+            return false;
+        }
+    };
+
+    void timerCallback() override;
+    VisualSnapshot captureSnapshot() const;
     juce::Point<float> getStandBasePos (int idx, juce::Rectangle<float> area) const;
     float getStandScale (int idx) const;
     float getStandVisualHeight (int idx, float scale) const;
@@ -91,6 +119,8 @@ private:
     std::array<juce::Image, 4> micImgs;
     std::array<juce::Image, 2> farMicImgs;
 
+    VisualSnapshot lastSnapshot;
+    bool snapshotInitialized = false;
     bool snapToCenter = true;
     bool linkAirDecca = true;
     bool showTipsOverlay = false;
@@ -192,6 +222,7 @@ private:
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
+    void updateModeVisuals (int modeIdx);
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text);
     void setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx);
     void setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text);
@@ -205,6 +236,8 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
     bool syncingFarGains = false;
+    int lastModeIdx = -1;
+    bool lastHqBtnState = true;
 
     juce::Label presetLbl;
     juce::ComboBox presetBox;

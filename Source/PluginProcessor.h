@@ -48,8 +48,9 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     void updateFiltersAndChain (bool force = false);
+    void processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx);
     void processConsoleStage (juce::AudioBuffer<float>& buffer, bool speakerBreakup, bool hqMode);
-    void processChamberStage (juce::AudioBuffer<float>& buffer);
+    void processChamberStage (const juce::AudioBuffer<float>& feedBuffer, juce::AudioBuffer<float>& outputBuffer);
 
     double currentSampleRate = 44100.0;
 
@@ -61,6 +62,7 @@ private:
     AcousticEngine acousticEngine;
 
     juce::AudioBuffer<float> chamberScratch;
+    juce::AudioBuffer<float> dryTapBuffer;
     juce::SmoothedValue<float> smoothedOutGain { 1.0f };
 
     std::atomic<float> outputVuDb { -60.0f };

@@ -6,6 +6,20 @@
 
 namespace
 {
+    juce::Image fitImageToMax (const juce::Image& img, int maxW, int maxH)
+    {
+        if (! img.isValid()) return img;
+        const int w = img.getWidth();
+        const int h = img.getHeight();
+        if (w <= maxW && h <= maxH) return img;
+
+        const float scale = std::min (static_cast<float> (maxW) / static_cast<float> (w),
+                                      static_cast<float> (maxH) / static_cast<float> (h));
+        const int nw = std::max (1, static_cast<int> (std::round (w * scale)));
+        const int nh = std::max (1, static_cast<int> (std::round (h * scale)));
+        return img.rescaled (nw, nh, juce::Graphics::highResamplingQuality);
+    }
+
     void removeGreenScreen (juce::Image& img, bool trimBottomBand = false)
     {
         if (! img.isValid()) return;
@@ -53,6 +67,98 @@ namespace
 
         img = argb;
     }
+}
+
+//==============================================================================
+// SharedStudioAssets (Decodifica, reescala y limpia Chroma Key UNA sola vez)
+//==============================================================================
+SharedStudioAssets::SharedStudioAssets()
+{
+#if HAS_CUSTOM_ASSETS
+    for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+    {
+        juce::String resName (BinaryData::namedResourceList[i]);
+        int dataSize = 0;
+        if (const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], dataSize))
+        {
+            auto img = juce::ImageFileFormat::loadFrom (data, static_cast<size_t> (dataSize));
+            if (! img.isValid()) continue;
+
+            if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
+            {
+                logoImage = fitImageToMax (img, 360, 120);
+            }
+            else if (resName.containsIgnoreCase ("volcano"))
+            {
+                auto scaled = fitImageToMax (img, 1200, 600);
+                if (resName.containsIgnoreCase ("closed"))
+                    volcanoClosedImg = scaled;
+                else
+                    volcanoOpenImg = scaled;
+            }
+            else if (resName.containsIgnoreCase ("canyon"))
+                canyonImg = fitImageToMax (img, 1200, 600);
+            else if (resName.containsIgnoreCase ("shangri"))
+                shangriLaImg = fitImageToMax (img, 1200, 600);
+            else if (resName.containsIgnoreCase ("chassis") || resName.containsIgnoreCase ("wood"))
+                chassisImage = fitImageToMax (img, 1260, 790);
+            else if (resName.containsIgnoreCase ("vocals"))
+            {
+                auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[0] = s;
+            }
+            else if (resName.containsIgnoreCase ("drums"))
+            {
+                auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[1] = s;
+            }
+            else if (resName.containsIgnoreCase ("ensemble"))
+            {
+                auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[2] = s;
+            }
+            else if (resName.containsIgnoreCase ("monitors"))
+            {
+                auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[3] = s;
+            }
+            else if (resName.containsIgnoreCase ("guitar_mono"))
+            {
+                auto s = fitImageToMax (img, 480, 480); removeGreenScreen (s, false); sourceImgs[4] = s;
+            }
+            else if (resName.containsIgnoreCase ("guitar_stereo"))
+            {
+                auto s = fitImageToMax (img, 480, 480); removeGreenScreen (s, true); sourceImgs[5] = s;
+            }
+            else if (resName.containsIgnoreCase ("bass"))
+            {
+                auto s = fitImageToMax (img, 480, 480); removeGreenScreen (s, false); sourceImgs[6] = s;
+            }
+            else if (resName.containsIgnoreCase ("far_l"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); farMicImgs[0] = m;
+            }
+            else if (resName.containsIgnoreCase ("far_r"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); farMicImgs[1] = m;
+            }
+            else if (resName.containsIgnoreCase ("main_mono"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); micImgs[0] = m;
+            }
+            else if (resName.containsIgnoreCase ("main_xy"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); micImgs[1] = m;
+            }
+            else if (resName.containsIgnoreCase ("stereo_pair"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); micImgs[2] = m;
+            }
+            else if (resName.containsIgnoreCase ("decca"))
+            {
+                auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); micImgs[3] = m;
+            }
+            else if (resName.containsIgnoreCase ("room"))
+                shangriLaImg = fitImageToMax (img, 1200, 600);
+        }
+    }
+#endif
 }
 
 //==============================================================================
@@ -250,7 +356,7 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Studio4MicStagePad (Repintado inteligente por cambios + Gestos AU para Logic)
+// Studio4MicStagePad (Repintado inteligente + Fondo de sala cacheado)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
     : processor (proc), apvts (proc.apvts)
@@ -338,39 +444,6 @@ void Studio4MicStagePad::timerCallback()
     {
         lastSnapshot = cur;
         snapshotInitialized = true;
-        repaint();
-    }
-}
-
-void Studio4MicStagePad::setSourceImage (int idx, const juce::Image& img)
-{
-    if (idx >= 0 && idx < 7)
-    {
-        juce::Image copy = img;
-        removeGreenScreen (copy, idx == 5);
-        sourceImgs[static_cast<size_t> (idx)] = copy;
-        repaint();
-    }
-}
-
-void Studio4MicStagePad::setMicImage (int idx, const juce::Image& img)
-{
-    if (idx >= 0 && idx < 4)
-    {
-        juce::Image copy = img;
-        removeGreenScreen (copy, false);
-        micImgs[static_cast<size_t> (idx)] = copy;
-        repaint();
-    }
-}
-
-void Studio4MicStagePad::setFarMicImage (int idx, const juce::Image& img)
-{
-    if (idx >= 0 && idx < 2)
-    {
-        juce::Image copy = img;
-        removeGreenScreen (copy, false);
-        farMicImgs[static_cast<size_t> (idx)] = copy;
         repaint();
     }
 }
@@ -633,26 +706,50 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     g.saveState();
     g.reduceClipRegion (clip);
 
-    juce::Image activeRoom;
-    if (roomIdx == 2)
+    const int targetW = std::max (1, static_cast<int> (std::round (area.getWidth())));
+    const int targetH = std::max (1, static_cast<int> (std::round (area.getHeight())));
+
+    if (! cachedRoomBg.isValid() || cachedRoomIdx != roomIdx || cachedWallsLive != wallsLive
+        || cachedBgW != targetW || cachedBgH != targetH)
     {
-        if (wallsLive != 0)
-            activeRoom = volcanoOpenImg.isValid() ? volcanoOpenImg : volcanoClosedImg;
+        juce::Image activeRoom;
+        if (roomIdx == 2)
+        {
+            if (wallsLive != 0)
+                activeRoom = assets->volcanoOpenImg.isValid() ? assets->volcanoOpenImg : assets->volcanoClosedImg;
+            else
+                activeRoom = assets->volcanoClosedImg.isValid() ? assets->volcanoClosedImg : assets->volcanoOpenImg;
+        }
+        else if (roomIdx == 1)
+        {
+            activeRoom = assets->canyonImg.isValid() ? assets->canyonImg : assets->shangriLaImg;
+        }
         else
-            activeRoom = volcanoClosedImg.isValid() ? volcanoClosedImg : volcanoOpenImg;
-    }
-    else if (roomIdx == 1)
-    {
-        activeRoom = canyonImg.isValid() ? canyonImg : shangriLaImg;
-    }
-    else
-    {
-        activeRoom = shangriLaImg.isValid() ? shangriLaImg : canyonImg;
+        {
+            activeRoom = assets->shangriLaImg.isValid() ? assets->shangriLaImg : assets->canyonImg;
+        }
+
+        if (activeRoom.isValid())
+        {
+            cachedRoomBg = juce::Image (juce::Image::RGB, targetW, targetH, false);
+            juce::Graphics bgG (cachedRoomBg);
+            bgG.drawImage (activeRoom, juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (targetW), static_cast<float> (targetH)),
+                           juce::RectanglePlacement::fillDestination);
+        }
+        else
+        {
+            cachedRoomBg = {};
+        }
+
+        cachedRoomIdx   = roomIdx;
+        cachedWallsLive = wallsLive;
+        cachedBgW       = targetW;
+        cachedBgH       = targetH;
     }
 
-    if (activeRoom.isValid())
+    if (cachedRoomBg.isValid())
     {
-        g.drawImage (activeRoom, area, juce::RectanglePlacement::fillDestination);
+        g.drawImageAt (cachedRoomBg, static_cast<int> (area.getX()), static_cast<int> (area.getY()));
         const float dimAlpha = ! roomIsOn ? 0.72f : (wallsLive ? 0.08f : 0.30f);
         g.setColour (juce::Colour (0xff140e09).withAlpha (dimAlpha));
         g.fillRect (area);
@@ -687,7 +784,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
 
     const size_t sIdx = static_cast<size_t> (std::clamp (sourceIdx, 0, 6));
-    const auto& srcImg = sourceImgs[sIdx];
+    const auto& srcImg = assets->sourceImgs[sIdx];
     if (srcImg.isValid())
     {
         static constexpr std::array<float, 7> srcHeightRatios { 0.33f, 0.36f, 0.37f, 0.31f, 0.17f, 0.23f, 0.29f };
@@ -793,21 +890,21 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         float widthStretch = 1.0f;
         if (idx == 0)
         {
-            mImg = micImgs[static_cast<size_t> (mainStereo ? 1 : 0)];
+            mImg = assets->micImgs[static_cast<size_t> (mainStereo ? 1 : 0)];
         }
         else if (idx == 1)
         {
             const int micSpriteIdx = (pairW < 0.08f) ? 0 : 2;
-            mImg = micImgs[static_cast<size_t> (micSpriteIdx)];
+            mImg = assets->micImgs[static_cast<size_t> (micSpriteIdx)];
             widthStretch = (pairW < 0.08f) ? 0.92f : juce::jmap (pairW, 0.08f, 1.5f, 0.68f, 1.32f);
         }
         else if (idx == 2)
         {
-            mImg = farMicImgs[0].isValid() ? farMicImgs[0] : micImgs[0];
+            mImg = assets->farMicImgs[0].isValid() ? assets->farMicImgs[0] : assets->micImgs[0];
         }
         else
         {
-            mImg = farMicImgs[1].isValid() ? farMicImgs[1] : micImgs[0];
+            mImg = assets->farMicImgs[1].isValid() ? assets->farMicImgs[1] : assets->micImgs[0];
         }
 
         const float ringR = (idx >= 2 ? 15.0f : 16.0f) * sc;
@@ -1007,8 +1104,6 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 {
     setLookAndFeel (&rusticLAF);
     setSize (1260, 790);
-
-    loadEmbeddedImages();
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -1414,7 +1509,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         setParam ("mic4X", x4); setParam ("mic4Y", y4); setParam ("mic4Gain", g4);
     };
 
-    // Base limpia completa antes de aplicar cada preset
     audioProcessor.setSoloStand (-1);
     updateSoloButtonsUI();
     setParam ("vocalModOn", 0.0f);
@@ -1451,7 +1545,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     switch (idx)
     {
-        case 0: // 01. Studio A - Lead Vocal Pro
+        case 0:
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("roomAirTail", 0.42f);
@@ -1461,7 +1555,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 1.0f);
             break;
 
-        case 1: // 02. Studio A - Drum Room Punch
+        case 1:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.30f);
@@ -1471,7 +1565,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.42f);
             break;
 
-        case 2: // 03. Studio A - Live Ensemble
+        case 2:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.50f);
@@ -1481,7 +1575,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 2.0f); setParam ("compThresh", -14.0f);
             break;
 
-        case 3: // 04. Studio B - Intimate Dry Vocal
+        case 3:
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("roomAirTail", 0.25f);
@@ -1491,7 +1585,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
             break;
 
-        case 4: // 05. Studio B - Tight Drum Booth
+        case 4:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.22f);
@@ -1501,7 +1595,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 0.0f); setParam ("compThresh", -22.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.35f);
             break;
 
-        case 5: // 06. Studio B - NS-10 Swedien Re-Mic
+        case 5:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.35f);
@@ -1511,7 +1605,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 0.0f); setParam ("compThresh", -16.0f);
             break;
 
-        case 6: // 07. Studio A - Altec 604 Re-Mic
+        case 6:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.45f);
@@ -1521,7 +1615,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 2.0f); setParam ("compThresh", -15.0f);
             break;
 
-        case 7: // 08. Volcano - Epic Arena Drums
+        case 7:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.58f);
@@ -1531,7 +1625,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 0.0f); setParam ("compThresh", -22.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.50f);
             break;
 
-        case 8: // 09. Volcano - Cinematic Choir / Strings
+        case 8:
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.72f);
@@ -1541,7 +1635,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 2.0f); setParam ("compThresh", -12.0f);
             break;
 
-        case 9: // 10. Guitar Cab Mono - Vintage Crunch
+        case 9:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
             setParam ("roomAirTail", 0.30f);
@@ -1551,7 +1645,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f);
             break;
 
-        case 10: // 11. Guitar Cab Stereo - Wide Shoegaze
+        case 10:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.62f);
@@ -1561,7 +1655,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
             break;
 
-        case 11: // 12. Bass Amp - Warm Studio Low End
+        case 11:
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("roomAirTail", 0.18f);
@@ -1571,7 +1665,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 12: // 13. Vocal Tight Doubler (Haas L/R)
+        case 12:
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("phaseAlign", 0.0f);
@@ -1582,7 +1676,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 13: // 14. Chorus Wide Loose (Organic Room)
+        case 13:
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("phaseAlign", 0.0f);
@@ -1598,65 +1692,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     const int finalSrc = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("source")->load());
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
-}
-
-void BenBocazStudioProEditor::loadEmbeddedImages()
-{
-#if HAS_CUSTOM_ASSETS
-    for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
-    {
-        juce::String resName (BinaryData::namedResourceList[i]);
-        int dataSize = 0;
-        if (const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], dataSize))
-        {
-            auto img = juce::ImageFileFormat::loadFrom (data, static_cast<size_t> (dataSize));
-            if (! img.isValid()) continue;
-         if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
-                logoImage = img;
-            else if (resName.containsIgnoreCase ("volcano"))
-            {
-                if (resName.containsIgnoreCase ("closed"))
-                    roomPad.setVolcanoClosedImage (img);
-                else
-                    roomPad.setVolcanoOpenImage (img);
-            }
-            else if (resName.containsIgnoreCase ("canyon"))
-                roomPad.setCanyonImage (img);
-            else if (resName.containsIgnoreCase ("shangri"))
-                roomPad.setShangriLaImage (img);
-            else if (resName.containsIgnoreCase ("chassis") || resName.containsIgnoreCase ("wood"))
-                chassisImage = img;
-            else if (resName.containsIgnoreCase ("vocals"))
-                roomPad.setSourceImage (0, img);
-            else if (resName.containsIgnoreCase ("drums"))
-                roomPad.setSourceImage (1, img);
-            else if (resName.containsIgnoreCase ("ensemble"))
-                roomPad.setSourceImage (2, img);
-            else if (resName.containsIgnoreCase ("monitors"))
-                roomPad.setSourceImage (3, img);
-            else if (resName.containsIgnoreCase ("guitar_mono"))
-                roomPad.setSourceImage (4, img);
-            else if (resName.containsIgnoreCase ("guitar_stereo"))
-                roomPad.setSourceImage (5, img);
-            else if (resName.containsIgnoreCase ("bass"))
-                roomPad.setSourceImage (6, img);
-            else if (resName.containsIgnoreCase ("far_l"))
-                roomPad.setFarMicImage (0, img);
-            else if (resName.containsIgnoreCase ("far_r"))
-                roomPad.setFarMicImage (1, img);
-            else if (resName.containsIgnoreCase ("main_mono"))
-                roomPad.setMicImage (0, img);
-            else if (resName.containsIgnoreCase ("main_xy"))
-                roomPad.setMicImage (1, img);
-            else if (resName.containsIgnoreCase ("stereo_pair"))
-                roomPad.setMicImage (2, img);
-            else if (resName.containsIgnoreCase ("decca"))
-                roomPad.setMicImage (3, img);
-            else if (resName.containsIgnoreCase ("room"))
-                roomPad.setShangriLaImage (img);
-        }
-    }
-#endif
 }
 
 void BenBocazStudioProEditor::openIRFileChooser()
@@ -1721,20 +1756,26 @@ void BenBocazStudioProEditor::setupCombo (juce::ComboBox& box, const juce::Strin
     addAndMakeVisible (label);
 }
 
-void BenBocazStudioProEditor::paint (juce::Graphics& g)
+void BenBocazStudioProEditor::rebuildBackgroundCache()
 {
+    const int w = std::max (1, getWidth());
+    const int h = std::max (1, getHeight());
+
+    cachedBgImage = juce::Image (juce::Image::RGB, w, h, true);
+    juce::Graphics g (cachedBgImage);
+
     auto bounds = getLocalBounds();
 
-    if (chassisImage.isValid())
+    if (assets->chassisImage.isValid())
     {
-        g.drawImage (chassisImage, bounds.toFloat(), juce::RectanglePlacement::fillDestination);
+        g.drawImage (assets->chassisImage, bounds.toFloat(), juce::RectanglePlacement::fillDestination);
         g.setColour (juce::Colour (0xff140f0b).withAlpha (0.24f));
         g.fillRect (bounds);
     }
     else
     {
         juce::ColourGradient bg (juce::Colour (0xff2b221a), 0.0f, 0.0f,
-                                 juce::Colour (0xff140f0c), 0.0f, static_cast<float> (getHeight()), false);
+                                 juce::Colour (0xff140f0c), 0.0f, static_cast<float> (h), false);
         g.setGradientFill (bg);
         g.fillRect (bounds);
     }
@@ -1747,7 +1788,7 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
         g.fillRect (r);
         g.setColour (juce::Colours::black.withAlpha (0.3f));
         for (int x = r.getX() + 3; x < r.getRight(); x += 5)
-            g.drawVerticalLine (x, 0.0f, static_cast<float> (getHeight()));
+            g.drawVerticalLine (x, 0.0f, static_cast<float> (h));
     };
     drawWoodRail (bounds.removeFromLeft (18));
     drawWoodRail (bounds.removeFromRight (18));
@@ -1758,7 +1799,7 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.5f));
     g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
 
-    if (logoImage.isValid())
+    if (assets->logoImage.isValid())
     {
         const float signW = 166.0f;
         const float signH = 40.0f;
@@ -1775,7 +1816,7 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
         juce::Path signClip;
         signClip.addRoundedRectangle (signRect, 5.0f);
         g.reduceClipRegion (signClip);
-        g.drawImage (logoImage, signRect, juce::RectanglePlacement::fillDestination);
+        g.drawImage (assets->logoImage, signRect, juce::RectanglePlacement::fillDestination);
 
         g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.45f));
         g.drawRoundedRectangle (signRect, 5.0f, 1.0f);
@@ -1845,6 +1886,21 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
         g.drawHorizontalLine (394, 36.0f, 268.0f);
         g.drawVerticalLine (916, 598.0f, 766.0f);
     }
+
+    cachedBgExpanded = stageExpanded;
+    cachedBgW = w;
+    cachedBgH = h;
+}
+
+void BenBocazStudioProEditor::paint (juce::Graphics& g)
+{
+    if (! cachedBgImage.isValid() || cachedBgExpanded != stageExpanded
+        || cachedBgW != getWidth() || cachedBgH != getHeight())
+    {
+        rebuildBackgroundCache();
+    }
+
+    g.drawImageAt (cachedBgImage, 0, 0);
 }
 
 void BenBocazStudioProEditor::resized()

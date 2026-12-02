@@ -1611,8 +1611,9 @@ void BenBocazStudioProEditor::loadEmbeddedImages()
         {
             auto img = juce::ImageFileFormat::loadFrom (data, static_cast<size_t> (dataSize));
             if (! img.isValid()) continue;
-
-            if (resName.containsIgnoreCase ("volcano"))
+         if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
+                logoImage = img;
+            else if (resName.containsIgnoreCase ("volcano"))
             {
                 if (resName.containsIgnoreCase ("closed"))
                     roomPad.setVolcanoClosedImage (img);
@@ -1757,14 +1758,52 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.5f));
     g.drawHorizontalLine (header.getBottom() - 1, static_cast<float> (header.getX()), static_cast<float> (header.getRight()));
 
-    g.setColour (juce::Colour (0xfff6ead4));
-    g.setFont (juce::Font (juce::FontOptions (21.0f).withStyle ("Bold")));
-    g.drawText ("BEN BOCAZ STUDIO PRO", header.reduced (14, 8).removeFromTop (26), juce::Justification::centredLeft);
+    if (logoImage.isValid())
+    {
+        const float signW = 166.0f;
+        const float signH = 40.0f;
+        const juce::Rectangle<float> signRect (static_cast<float> (header.getX()) + 14.0f,
+                                               static_cast<float> (header.getY()) + 7.0f,
+                                               signW, signH);
 
-    g.setColour (juce::Colour (0xffe5a94c));
-    g.setFont (juce::Font (juce::FontOptions (9.6f).withStyle ("Bold")));
-    g.drawText ("RUSTIC ANALOG ROOMS  |  3D 4-STAND RE-MIC  |  VOCAL MIC MOD",
-                header.reduced (14, 0).withTrimmedTop (38), juce::Justification::centredLeft);
+        g.saveState();
+        g.addTransform (juce::AffineTransform::rotation (-0.045f, signRect.getCentreX(), signRect.getCentreY()));
+
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (signRect.translated (2.0f, 3.0f), 5.0f);
+
+        juce::Path signClip;
+        signClip.addRoundedRectangle (signRect, 5.0f);
+        g.reduceClipRegion (signClip);
+        g.drawImage (logoImage, signRect, juce::RectanglePlacement::fillDestination);
+
+        g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.45f));
+        g.drawRoundedRectangle (signRect, 5.0f, 1.0f);
+        g.restoreState();
+
+        g.setColour (juce::Colour (0xfff6ead4));
+        g.setFont (juce::Font (juce::FontOptions (21.5f).withStyle ("Bold")));
+        g.drawText ("STUDIOS",
+                    juce::Rectangle<int> (header.getX() + 190, header.getY() + 12, 160, 28),
+                    juce::Justification::centredLeft);
+
+        g.setColour (juce::Colour (0xffe5a94c));
+        g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
+        g.drawText ("RUSTIC ANALOG ROOMS  |  3D 4-STAND RE-MIC  |  VOCAL MIC MOD",
+                    juce::Rectangle<int> (header.getX() + 14, header.getY() + 50, 358, 14),
+                    juce::Justification::centredLeft);
+    }
+    else
+    {
+        g.setColour (juce::Colour (0xfff6ead4));
+        g.setFont (juce::Font (juce::FontOptions (21.0f).withStyle ("Bold")));
+        g.drawText ("SHANGRILA STUDIOS", header.reduced (14, 8).removeFromTop (26), juce::Justification::centredLeft);
+
+        g.setColour (juce::Colour (0xffe5a94c));
+        g.setFont (juce::Font (juce::FontOptions (9.6f).withStyle ("Bold")));
+        g.drawText ("RUSTIC ANALOG ROOMS  |  3D 4-STAND RE-MIC  |  VOCAL MIC MOD",
+                    header.reduced (14, 0).withTrimmedTop (38), juce::Justification::centredLeft);
+    }
 
     auto presetBar = bounds.removeFromTop (32);
     g.setColour (juce::Colour (0xff18120e).withAlpha (0.88f));

@@ -1,4 +1,4 @@
-name: Build Ben Bocaz Studio Pro (AU)
+name: Build Shangrila Studios (AU)
 
 on:
   push:
@@ -16,13 +16,13 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64"
 
       - name: Build AU Plugin
-        run: cmake --build build --config Release --target BenBocazStudioPro_AU --parallel
+        run: cmake --build build --config Release --target ShangrilaStudios_AU --parallel
 
       - name: Ad-Hoc Codesign AU
-        run: codesign --force --deep --sign - "build/BenBocazStudioPro_artefacts/Release/AU/Ben Bocaz Studio Pro.component"
+        run: codesign --force --deep --sign - "build/ShangrilaStudios_artefacts/Release/AU/Shangrila Studios.component"
 
       - name: Upload AU Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: BenBocazStudioPro-AU
-          path: build/BenBocazStudioPro_artefacts/Release/AU/Ben Bocaz Studio Pro.component
+          name: ShangrilaStudios-AU
+          path: build/ShangrilaStudios_artefacts/Release/AU/Shangrila Studios.component

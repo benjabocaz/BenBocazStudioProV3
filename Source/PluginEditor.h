@@ -4,6 +4,21 @@
 #include "PluginProcessor.h"
 #include <array>
 
+//==============================================================================
+// Caché compartido de imágenes en RAM (1 sola copia para todas las instancias)
+//==============================================================================
+struct SharedStudioAssets
+{
+    SharedStudioAssets();
+
+    juce::Image chassisImage;
+    juce::Image logoImage;
+    juce::Image shangriLaImg, canyonImg, volcanoOpenImg, volcanoClosedImg;
+    std::array<juce::Image, 7> sourceImgs;
+    std::array<juce::Image, 4> micImgs;
+    std::array<juce::Image, 2> farMicImgs;
+};
+
 class RusticStudioLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -59,14 +74,6 @@ class Studio4MicStagePad : public juce::Component, private juce::Timer
 public:
     explicit Studio4MicStagePad (BenBocazStudioProProcessor& proc);
     ~Studio4MicStagePad() override;
-
-    void setShangriLaImage (const juce::Image& img) { shangriLaImg = img; repaint(); }
-    void setCanyonImage (const juce::Image& img)    { canyonImg = img; repaint(); }
-    void setVolcanoOpenImage (const juce::Image& img)   { volcanoOpenImg = img; repaint(); }
-    void setVolcanoClosedImage (const juce::Image& img) { volcanoClosedImg = img; repaint(); }
-    void setSourceImage (int idx, const juce::Image& img);
-    void setMicImage (int idx, const juce::Image& img);
-    void setFarMicImage (int idx, const juce::Image& img);
 
     void setSnapToCenter (bool snap) { snapToCenter = snap; }
     void setLinkAirDecca (bool link) { linkAirDecca = link; repaint(); }
@@ -128,11 +135,14 @@ private:
 
     BenBocazStudioProProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
 
-    juce::Image shangriLaImg, canyonImg, volcanoOpenImg, volcanoClosedImg;
-    std::array<juce::Image, 7> sourceImgs;
-    std::array<juce::Image, 4> micImgs;
-    std::array<juce::Image, 2> farMicImgs;
+    // Caché del fondo de sala ya escalado al tamaño exacto del pad (ahorro de GPU)
+    juce::Image cachedRoomBg;
+    int cachedRoomIdx = -1;
+    int cachedWallsLive = -1;
+    int cachedBgW = 0;
+    int cachedBgH = 0;
 
     VisualSnapshot lastSnapshot;
     bool snapshotInitialized = false;
@@ -160,7 +170,7 @@ public:
 
 private:
     void timerCallback() override;
-    void loadEmbeddedImages();
+    void rebuildBackgroundCache();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
@@ -173,12 +183,17 @@ private:
     void setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text);
 
     BenBocazStudioProProcessor& audioProcessor;
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
     RusticStudioLookAndFeel rusticLAF;
     AnalogVuMeter vuMeter;
     Studio4MicStagePad roomPad;
 
-    juce::Image chassisImage;
-    juce::Image logoImage;
+    // Caché pre-renderizado del fondo estático completo (ahorro de GPU)
+    juce::Image cachedBgImage;
+    bool cachedBgExpanded = false;
+    int cachedBgW = 0;
+    int cachedBgH = 0;
+
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
     bool syncingFarGains = false;

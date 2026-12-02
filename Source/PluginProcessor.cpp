@@ -416,20 +416,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
             }
 
             processRoomStage (buffer, modeIdx, roomOn);
-            processConsoleStage (buffer, hasSpeaker, hqMode);
-            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
-        }
-        else
-        {
-            processSourceVoicingStage (buffer, roomOn);
-
-            if (chamberActive)
-            {
-                dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
-                dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
-            }
-
-            processRoomStage (buffer, modeIdx, roomOn);
             processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
             processConsoleStage (buffer, hasSpeaker, hqMode);
         }

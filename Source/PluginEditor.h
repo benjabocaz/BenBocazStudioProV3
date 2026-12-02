@@ -178,6 +178,7 @@ private:
     Studio4MicStagePad roomPad;
 
     juce::Image chassisImage;
+    juce::Image logoImage;
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
     bool syncingFarGains = false;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(BenBocazStudioPro VERSION 2.5.0)
+project(ShangrilaStudios VERSION 2.6.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(BenBocazStudioPro
+juce_add_plugin(ShangrilaStudios
     COMPANY_NAME "Ben Bocaz Audio"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -21,12 +21,12 @@ juce_add_plugin(BenBocazStudioPro
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE Bbau
-    PLUGIN_CODE Bbsp
+    PLUGIN_CODE ShSt
     FORMATS AU
-    PRODUCT_NAME "Ben Bocaz Studio Pro"
+    PRODUCT_NAME "Shangrila Studios"
 )
 
-target_sources(BenBocazStudioPro
+target_sources(ShangrilaStudios
     PRIVATE
         Source/DSP/AnalogModules.h
         Source/DSP/VocalMicModeler.h
@@ -50,22 +50,22 @@ if(PLUGIN_ASSETS)
         message(STATUS "  -> Asset: ${asset}")
     endforeach()
 
-    juce_add_binary_data(BenBocazAssets SOURCES ${PLUGIN_ASSETS})
-    set_target_properties(BenBocazAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
-    target_link_libraries(BenBocazStudioPro PRIVATE BenBocazAssets)
-    target_compile_definitions(BenBocazStudioPro PRIVATE HAS_CUSTOM_ASSETS=1)
+    juce_add_binary_data(ShangrilaAssets SOURCES ${PLUGIN_ASSETS})
+    set_target_properties(ShangrilaAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+    target_link_libraries(ShangrilaStudios PRIVATE ShangrilaAssets)
+    target_compile_definitions(ShangrilaStudios PRIVATE HAS_CUSTOM_ASSETS=1)
 else()
     message(WARNING "No se encontraron archivos de imagen (.jpg/.jpeg/.png) en Assets/. Se usaran los graficos de respaldo.")
 endif()
 
-target_compile_definitions(BenBocazStudioPro
+target_compile_definitions(ShangrilaStudios
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=0
 )
 
-target_link_libraries(BenBocazStudioPro
+target_link_libraries(ShangrilaStudios
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_formats

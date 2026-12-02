@@ -438,6 +438,27 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const float targetOutGain = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("outputGain")->load());
     smoothedOutGain.setTargetValue (targetOutGain);
     smoothedOutGain.applyGain (buffer, numSamples);
+    // Techo de seguridad suave en el Master (100% transparente bajo -1.0 dBFS, ceiling en -0.3 dBFS)
+    constexpr float softThresh  = 0.89125f; // -1.0 dBFS
+    constexpr float softCeiling = 0.96605f; // -0.3 dBFS
+    constexpr float softHead    = softCeiling - softThresh;
+    constexpr float invSoftHead = 1.0f / softHead;
+
+    const int numCh = std::min (2, buffer.getNumChannels());
+    for (int ch = 0; ch < numCh; ++ch)
+    {
+        auto* data = buffer.getWritePointer (ch);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float x = data[i];
+            const float ax = std::abs (x);
+            if (ax > softThresh)
+            {
+                const float shaped = softThresh + softHead * AnalogDspFast::fastTanh ((ax - softThresh) * invSoftHead);
+                data[i] = (x >= 0.0f) ? shaped : -shaped;
+            }
+        }
+    }
 
     const float rms = 0.5f * (buffer.getRMSLevel (0, 0, numSamples)
                             + (buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, numSamples) : 0.0f));

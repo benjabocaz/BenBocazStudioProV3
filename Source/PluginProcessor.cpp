@@ -392,6 +392,21 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
         else if (order == 2 || order == 3)
         {
+            // Room -> EQ-Comp-Ch | Room -> Comp-EQ-Ch (coherente: Chamber recibe señal post-Consola)
+            processSourceVoicingStage (buffer, roomOn);
+            processRoomStage (buffer, modeIdx, roomOn);
+            processConsoleStage (buffer, hasSpeaker, hqMode);
+
+            if (chamberActive)
+            {
+                dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
+                dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
+            }
+
+            processChamberStage (dryTapBuffer, buffer, 0.0f);
+        }
+        else
+        {
             processSourceVoicingStage (buffer, roomOn);
 
             if (chamberActive)

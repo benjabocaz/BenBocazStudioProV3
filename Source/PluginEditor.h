@@ -239,14 +239,14 @@ private:
     juce::Label modeLbl, chainLbl, vocalSrcLbl, vocalTgtLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, eqTubeLbl, chamberLbl;
     juce::Label eqTypeLbl, compLbl, parRouteLbl;
 
-    juce::Slider vocalInSlider, vocalOutSlider, driveSlider;
+    juce::Slider vocalInSlider, vocalOutSlider, inGainSlider, driveSlider;
     juce::Slider mic1GainSlider, mic2GainSlider, mic3GainSlider, mic4GainSlider;
     juce::Slider pairWidthSlider, deccaWidthSlider;
     juce::Slider chMixSlider, chDecaySlider, chPreSlider, chWidthSlider;
     juce::Slider eqHpfSlider, eqLowSlider, eqMidSlider, eqHighSlider;
     juce::Slider compThreshSlider, compMixSlider, parAmtSlider, outGainSlider;
 
-    juce::Label vocalInLbl, vocalOutLbl, driveLbl;
+    juce::Label vocalInLbl, vocalOutLbl, inGainLbl, driveLbl;
     juce::Label pairWidthLbl, deccaWidthLbl;
     juce::Label chMixLbl, chDecayLbl, chPreLbl, chWidthLbl;
     juce::Label eqHpfLbl, eqLowLbl, eqMidLbl, eqHighLbl;
@@ -260,7 +260,7 @@ private:
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, vocalSrcAtt, vocalTgtAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, eqTubeAtt, chamberAtt;
     std::unique_ptr<ComboAtt>  eqTypeAtt, eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt, compAtt, parRouteAtt;
-    std::unique_ptr<SliderAtt> vocalInAtt, vocalOutAtt, driveAtt;
+    std::unique_ptr<SliderAtt> vocalInAtt, vocalOutAtt, inGainAtt, driveAtt;
     std::unique_ptr<SliderAtt> mic1GainAtt, mic2GainAtt, mic3GainAtt, mic4GainAtt;
     std::unique_ptr<SliderAtt> pairWidthAtt, deccaWidthAtt;
     std::unique_ptr<SliderAtt> chMixAtt, chDecayAtt, chPreAtt, chWidthAtt;

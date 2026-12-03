@@ -69,6 +69,7 @@ BenBocazStudioProProcessor::BenBocazStudioProProcessor()
     pParCompRoute    = apvts.getRawParameterValue ("parCompRoute");
 
     pOutputGain      = apvts.getRawParameterValue ("outputGain");
+    pInputGain       = apvts.getRawParameterValue ("inputGain");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::createParameterLayout()
@@ -185,7 +186,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
 
     // Master Output
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("outputGain", "Output (dB)", -18.0f, 12.0f, 0.0f));
-
+    // Master Input
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("inputGain", "Input (dB)", -18.0f, 18.0f, 0.0f));
+    
     return { p.begin(), p.end() };
 }
 
@@ -209,6 +212,8 @@ void BenBocazStudioProProcessor::prepareToPlay (double sampleRate, int samplesPe
     chamberScratch.setSize (2, std::max (1, samplesPerBlock));
     dryTapBuffer.setSize   (2, std::max (1, samplesPerBlock));
 
+    smoothedInGain.reset (sampleRate, 0.020);
+    smoothedInGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pInputGain)));
     smoothedOutGain.reset (sampleRate, 0.020);
     smoothedOutGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pOutputGain)));
 
@@ -386,7 +391,9 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
-
+    const float targetInGain = juce::Decibels::decibelsToGain (loadParam (pInputGain));
+    smoothedInGain.setTargetValue (targetInGain);
+    smoothedInGain.applyGain (buffer, numSamples);
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
     {

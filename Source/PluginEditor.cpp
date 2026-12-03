@@ -1857,7 +1857,7 @@ void BenBocazStudioProEditor::rebuildBackgroundCache()
 
     auto drawPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
     {
-        g.setColour (juce::Colour (0xff130f0c).withAlpha (0.86f);
+        g.setColour (juce::Colour (0xff130f0c).withAlpha (0.86f));
         g.fillRoundedRectangle (r.toFloat(), 6.0f);
         g.setColour (juce::Colour (0xff52402e).withAlpha (0.85f));
         g.drawRoundedRectangle (r.toFloat(), 6.0f, 1.15f);

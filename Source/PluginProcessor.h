@@ -73,6 +73,7 @@ private:
     juce::AudioBuffer<float> chamberScratch;
     juce::AudioBuffer<float> dryTapBuffer;
     juce::SmoothedValue<float> smoothedOutGain { 1.0f };
+    juce::SmoothedValue<float> smoothedInGain  { 1.0f };
 
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<int> soloStandIndex { -1 };
@@ -136,7 +137,7 @@ private:
     std::atomic<float>* pParCompRoute = nullptr;
 
     std::atomic<float>* pOutputGain = nullptr;
-
+    std::atomic<float>* pInputGain = nullptr;
     // Caché para evitar recalcular coeficientes cuando no se mueven perillas
     int lastVSrc = -1, lastVTgt = -1;
     int lastSrcIdx = -1, lastMonIdx = -1;

@@ -86,22 +86,22 @@ SharedStudioAssets::SharedStudioAssets()
 
             if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
             {
-                logoImage = fitImageToMax (img, 360, 120);
+                logoImage = fitImageToMax (img, 720, 240);
             }
             else if (resName.containsIgnoreCase ("volcano"))
             {
-                auto scaled = fitImageToMax (img, 1200, 600);
+                auto scaled = fitImageToMax (img, 1400, 700);
                 if (resName.containsIgnoreCase ("closed"))
                     volcanoClosedImg = scaled;
                 else
                     volcanoOpenImg = scaled;
             }
             else if (resName.containsIgnoreCase ("canyon"))
-                canyonImg = fitImageToMax (img, 1200, 600);
+                canyonImg = fitImageToMax (img, 1400, 700);
             else if (resName.containsIgnoreCase ("shangri"))
-                shangriLaImg = fitImageToMax (img, 1200, 600);
+                shangriLaImg = fitImageToMax (img, 1400, 700);
             else if (resName.containsIgnoreCase ("chassis") || resName.containsIgnoreCase ("wood"))
-                chassisImage = fitImageToMax (img, 1260, 790);
+                chassisImage = fitImageToMax (img, 1600, 1000);
             else if (resName.containsIgnoreCase ("vocals"))
             {
                 auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[0] = s;
@@ -155,7 +155,7 @@ SharedStudioAssets::SharedStudioAssets()
                 auto m = fitImageToMax (img, 460, 460); removeGreenScreen (m, false); micImgs[3] = m;
             }
             else if (resName.containsIgnoreCase ("room"))
-                shangriLaImg = fitImageToMax (img, 1200, 600);
+                shangriLaImg = fitImageToMax (img, 1400, 700);
         }
     }
 #endif
@@ -166,15 +166,15 @@ SharedStudioAssets::SharedStudioAssets()
 //==============================================================================
 RusticStudioLookAndFeel::RusticStudioLookAndFeel()
 {
-    setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff14100d));
-    setColour (juce::ComboBox::textColourId, juce::Colour (0xffe8dcc8));
-    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff4f3e2d));
-    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff14100d));
-    setColour (juce::PopupMenu::textColourId, juce::Colour (0xffe8dcc8));
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xffa6824e));
-    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xff120e0b));
-    setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe8dcc8));
-    setColour (juce::TextButton::textColourOnId, juce::Colour (0xff120e0b));
+    setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff1a1511));
+    setColour (juce::ComboBox::textColourId, juce::Colour (0xfff2e6d0));
+    setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff6b563c));
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1b1612));
+    setColour (juce::PopupMenu::textColourId, juce::Colour (0xfff2e6d0));
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xffd69d46));
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xff14100d));
+    setColour (juce::TextButton::textColourOffId, juce::Colour (0xfff2e6d0));
+    setColour (juce::TextButton::textColourOnId, juce::Colour (0xff14100d));
 }
 
 void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -198,34 +198,34 @@ void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y,
         const float ty = cy - std::cos (a) * tickR;
         const bool lit = frac <= sliderPos + 0.01f;
         const float dotR = (i == 0 || i == 5 || i == 10) ? 1.55f : 1.15f;
-        g.setColour (lit ? juce::Colour (0xffc29c63) : juce::Colour (0xff45382c));
+        g.setColour (lit ? juce::Colour (0xffe5b05c) : juce::Colour (0xff594a3a));
         g.fillEllipse (tx - dotR, ty - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
-    g.setColour (juce::Colours::black.withAlpha (0.78f));
+    g.setColour (juce::Colours::black.withAlpha (0.72f));
     g.fillEllipse (cx - radius + 1.5f, cy - radius + 3.8f, radius * 2.0f, radius * 2.0f);
 
-    juce::ColourGradient skirt (juce::Colour (0xff2a231e), cx - radius * 0.55f, cy - radius * 0.55f,
-                                juce::Colour (0xff0c0907), cx + radius * 0.65f, cy + radius * 0.65f, true);
+    juce::ColourGradient skirt (juce::Colour (0xff362f29), cx - radius * 0.55f, cy - radius * 0.55f,
+                                juce::Colour (0xff0f0c0a), cx + radius * 0.65f, cy + radius * 0.65f, true);
     g.setGradientFill (skirt);
     g.fillEllipse (cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
 
-    g.setColour (juce::Colour (0xff544332).withAlpha (0.65f));
+    g.setColour (juce::Colour (0xff6e5a42).withAlpha (0.65f));
     g.drawEllipse (cx - radius + 0.5f, cy - radius + 0.5f, radius * 2.0f - 1.0f, radius * 2.0f - 1.0f, 1.0f);
 
     const float capR = radius * 0.68f;
-    juce::ColourGradient cap (juce::Colour (0xff705738), cx - capR * 0.45f, cy - capR * 0.50f,
-                              juce::Colour (0xff1c150e), cx + capR * 0.55f, cy + capR * 0.55f, true);
+    juce::ColourGradient cap (juce::Colour (0xff9e7a47), cx - capR * 0.45f, cy - capR * 0.50f,
+                              juce::Colour (0xff2b2014), cx + capR * 0.55f, cy + capR * 0.55f, true);
     g.setGradientFill (cap);
     g.fillEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
 
-    g.setColour (juce::Colour (0xffa68454).withAlpha (0.65f));
+    g.setColour (juce::Colour (0xffd9ab62).withAlpha (0.72f));
     g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.05f);
 
     juce::Path pointer;
     pointer.addRoundedRectangle (-1.5f, -radius * 0.88f, 3.0f, radius * 0.52f, 1.4f);
     pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xfff0e4ce));
+    g.setColour (juce::Colour (0xfffaf0dc));
     g.fillPath (pointer);
 }
 
@@ -233,16 +233,16 @@ void RusticStudioLookAndFeel::drawComboBox (juce::Graphics& g, int width, int he
                                             int, int, int, int, juce::ComboBox&)
 {
     auto area = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (width), static_cast<float> (height)).reduced (0.5f);
-    g.setColour (juce::Colour (0xff14100c));
+    g.setColour (juce::Colour (0xff18130f));
     g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (juce::Colour (0xff52412f));
+    g.setColour (juce::Colour (0xff6b573e));
     g.drawRoundedRectangle (area, 4.0f, 1.0f);
 
     juce::Path arrow;
     const float ax = static_cast<float> (width) - 13.0f;
     const float ay = static_cast<float> (height) * 0.5f - 2.0f;
     arrow.addTriangle (ax, ay, ax + 7.0f, ay, ax + 3.5f, ay + 4.5f);
-    g.setColour (juce::Colour (0xffb8935c));
+    g.setColour (juce::Colour (0xffe5a94c));
     g.fillPath (arrow);
 }
 
@@ -251,10 +251,10 @@ void RusticStudioLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::But
 {
     auto area = button.getLocalBounds().toFloat().reduced (0.5f);
     const bool toggled = button.getToggleState();
-    g.setColour (isDown || toggled ? juce::Colour (0xffb08952)
-                                   : (isHighlighted ? juce::Colour (0xff30251c) : juce::Colour (0xff1c1611)));
+    g.setColour (isDown || toggled ? juce::Colour (0xffd69d46)
+                                   : (isHighlighted ? juce::Colour (0xff3c3024) : juce::Colour (0xff231c16)));
     g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (juce::Colour (0xff8a6d43));
+    g.setColour (juce::Colour (0xffc99546));
     g.drawRoundedRectangle (area, 4.0f, 1.1f);
 }
 
@@ -264,9 +264,9 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
     auto area = button.getLocalBounds().toFloat().reduced (0.5f);
     const bool isOn = button.getToggleState();
 
-    g.setColour (isOn ? juce::Colour (0xff2b1f14) : (isHighlighted ? juce::Colour (0xff221b15) : juce::Colour (0xff14100d)));
+    g.setColour (isOn ? juce::Colour (0xff3b2b18) : (isHighlighted ? juce::Colour (0xff29221c) : juce::Colour (0xff171310)));
     g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (isOn ? juce::Colour (0xffb89158) : juce::Colour (0xff45382b));
+    g.setColour (isOn ? juce::Colour (0xffe8ab4c) : juce::Colour (0xff544535));
     g.drawRoundedRectangle (area, 4.0f, isOn ? 1.4f : 1.0f);
 
     const float ledR = 3.8f;
@@ -275,17 +275,17 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
 
     if (isOn)
     {
-        g.setColour (juce::Colour (0xffd4a55f).withAlpha (0.30f));
+        g.setColour (juce::Colour (0xffffb84d).withAlpha (0.35f));
         g.fillEllipse (ledX - ledR * 1.8f, ledY - ledR * 1.8f, ledR * 3.6f, ledR * 3.6f);
-        g.setColour (juce::Colour (0xffe0b875));
+        g.setColour (juce::Colour (0xffffc866));
     }
     else
     {
-        g.setColour (juce::Colour (0xff362c24));
+        g.setColour (juce::Colour (0xff3d332a));
     }
     g.fillEllipse (ledX - ledR, ledY - ledR, ledR * 2.0f, ledR * 2.0f);
 
-    g.setColour (isOn ? juce::Colour (0xfff0e4ce) : juce::Colour (0xff8c7e6e));
+    g.setColour (isOn ? juce::Colour (0xfffaf0dc) : juce::Colour (0xff9c8e7d));
     g.setFont (juce::Font (juce::FontOptions (9.1f).withStyle ("Bold")));
     g.drawText (button.getButtonText(), area.withTrimmedLeft (16.0f).reduced (2.0f, 0.0f), juce::Justification::centredLeft);
 }
@@ -356,7 +356,7 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Studio4MicStagePad (Repintado inteligente + Fondo de sala cacheado)
+// Studio4MicStagePad (Repintado inteligente + Fondo de sala Retina 2x cacheado)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
     : processor (proc), apvts (proc.apvts)
@@ -731,9 +731,12 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 
         if (activeRoom.isValid())
         {
-            cachedRoomBg = juce::Image (juce::Image::RGB, targetW, targetH, false);
+            constexpr int retinaScale = 2;
+            cachedRoomBg = juce::Image (juce::Image::RGB, targetW * retinaScale, targetH * retinaScale, false);
             juce::Graphics bgG (cachedRoomBg);
-            bgG.drawImage (activeRoom, juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (targetW), static_cast<float> (targetH)),
+            bgG.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            bgG.drawImage (activeRoom,
+                           juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (targetW * retinaScale), static_cast<float> (targetH * retinaScale)),
                            juce::RectanglePlacement::fillDestination);
         }
         else
@@ -749,7 +752,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 
     if (cachedRoomBg.isValid())
     {
-        g.drawImageAt (cachedRoomBg, static_cast<int> (area.getX()), static_cast<int> (area.getY()));
+        g.drawImage (cachedRoomBg, area, juce::RectanglePlacement::stretchToFit);
         const float dimAlpha = ! roomIsOn ? 0.72f : (wallsLive ? 0.08f : 0.30f);
         g.setColour (juce::Colour (0xff140e09).withAlpha (dimAlpha));
         g.fillRect (area);
@@ -1240,7 +1243,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     setupKnob (vocalInSlider,    vocalInLbl,    "MIC IN");
     setupKnob (vocalOutSlider,   vocalOutLbl,   "MIC OUT");
-    setupKnob (inGainSlider, inGainLbl, "INPUT");
+    setupKnob (inGainSlider,     inGainLbl,     "INPUT");
     setupKnob (driveSlider,      driveLbl,      "TUBE DRIVE");
 
     setupStandKnob (mic1GainSlider, mic1SelBtn, "1: MAIN",      0);
@@ -1726,7 +1729,7 @@ void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& labe
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
-    label.setColour (juce::Label::textColourId, juce::Colour (0xffc29c63));
+    label.setColour (juce::Label::textColourId, juce::Colour (0xffe5b05c));
     label.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
     addAndMakeVisible (label);
 }
@@ -1763,16 +1766,19 @@ void BenBocazStudioProEditor::rebuildBackgroundCache()
 {
     const int w = std::max (1, getWidth());
     const int h = std::max (1, getHeight());
+    constexpr int retinaScale = 2;
 
-    cachedBgImage = juce::Image (juce::Image::RGB, w, h, true);
+    cachedBgImage = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, true);
     juce::Graphics g (cachedBgImage);
+    g.addTransform (juce::AffineTransform::scale (static_cast<float> (retinaScale)));
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
 
     auto bounds = getLocalBounds();
 
     if (assets->chassisImage.isValid())
     {
         g.drawImage (assets->chassisImage, bounds.toFloat(), juce::RectanglePlacement::fillDestination);
-        g.setColour (juce::Colour (0xff140f0b).withAlpha (0.46f));
+        g.setColour (juce::Colour (0xff140f0b).withAlpha (0.24f));
         g.fillRect (bounds);
     }
     else
@@ -1785,8 +1791,8 @@ void BenBocazStudioProEditor::rebuildBackgroundCache()
 
     auto drawWoodRail = [&] (juce::Rectangle<int> r)
     {
-        juce::ColourGradient wood (juce::Colour (0xff3b2212), static_cast<float> (r.getX()), 0.0f,
-                                   juce::Colour (0xff170b05), static_cast<float> (r.getRight()), 0.0f, false);
+        juce::ColourGradient wood (juce::Colour (0xff5c361c), static_cast<float> (r.getX()), 0.0f,
+                                   juce::Colour (0xff261308), static_cast<float> (r.getRight()), 0.0f, false);
         g.setGradientFill (wood);
         g.fillRect (r);
         g.setColour (juce::Colours::black.withAlpha (0.3f));
@@ -1857,16 +1863,16 @@ void BenBocazStudioProEditor::rebuildBackgroundCache()
 
     auto drawPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
     {
-        g.setColour (juce::Colour (0xff130f0c).withAlpha (0.86f));
+        g.setColour (juce::Colour (0xff1a1511).withAlpha (0.78f));
         g.fillRoundedRectangle (r.toFloat(), 6.0f);
-        g.setColour (juce::Colour (0xff52402e).withAlpha (0.85f));
+        g.setColour (juce::Colour (0xff785f44).withAlpha (0.85f));
         g.drawRoundedRectangle (r.toFloat(), 6.0f, 1.15f);
 
         g.setColour (juce::Colour (0xffa6885f));
         g.fillEllipse (static_cast<float> (r.getX() + 6), static_cast<float> (r.getY() + 6), 5.5f, 5.5f);
         g.fillEllipse (static_cast<float> (r.getRight() - 12), static_cast<float> (r.getY() + 6), 5.5f, 5.5f);
 
-        g.setColour (juce::Colour (0xffc29c63));
+        g.setColour (juce::Colour (0xffe6ab50));
         g.setFont (juce::Font (juce::FontOptions (10.2f).withStyle ("Bold")));
         g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
     };
@@ -1903,7 +1909,7 @@ void BenBocazStudioProEditor::paint (juce::Graphics& g)
         rebuildBackgroundCache();
     }
 
-    g.drawImageAt (cachedBgImage, 0, 0);
+    g.drawImage (cachedBgImage, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
 void BenBocazStudioProEditor::resized()
@@ -1929,7 +1935,7 @@ void BenBocazStudioProEditor::resized()
         &vocalModBtn, &vocalSrcLbl, &vocalSrcBox, &vocalTgtLbl, &vocalTgtBox,
         &vocalInLbl, &vocalInSlider, &vocalOutLbl, &vocalOutSlider,
         &sourceLbl, &sourceBox, &monitorLbl, &monitorBox, &roomLbl, &roomBox, &wallsLbl, &wallsBox,
-        &eqTubeLbl, &eqTubeBox, &driveLbl, &driveSlider,&inGainLbl, &inGainSlider,
+        &eqTubeLbl, &eqTubeBox, &inGainLbl, &inGainSlider, &driveLbl, &driveSlider,
         &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn, &irNameLbl,
         &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
         &eqOnBtn, &eqTypeLbl, &eqTypeBox,

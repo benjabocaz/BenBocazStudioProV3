@@ -67,6 +67,48 @@ namespace
 
         img = argb;
     }
+
+    void removeBlackBackground (juce::Image& img)
+    {
+        if (! img.isValid()) return;
+
+        juce::Image argb = img.convertedToFormat (juce::Image::ARGB);
+        const int w = argb.getWidth();
+        const int h = argb.getHeight();
+        juce::Image::BitmapData data (argb, juce::Image::BitmapData::readWrite);
+
+        for (int y = 0; y < h; ++y)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                const auto px = data.getPixelColour (x, y);
+                const int r = static_cast<int> (px.getRed());
+                const int g = static_cast<int> (px.getGreen());
+                const int b = static_cast<int> (px.getBlue());
+                const int maxC = std::max ({ r, g, b });
+
+                if (maxC <= 18)
+                {
+                    data.setPixelColour (x, y, juce::Colour (0x00000000));
+                }
+                else
+                {
+                    const float norm  = std::clamp ((static_cast<float> (maxC) - 18.0f) / 237.0f, 0.0f, 1.0f);
+                    const float alpha = std::pow (norm, 0.72f);
+                    const float boost = std::min (1.0f / std::max (alpha, 0.05f), 2.1f);
+
+                    const auto nr = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (r * boost)), 0, 255));
+                    const auto ng = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (g * boost)), 0, 255));
+                    const auto nb = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (b * boost)), 0, 255));
+                    const auto na = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (alpha * 255.0f)), 0, 255));
+
+                    data.setPixelColour (x, y, juce::Colour::fromRGBA (nr, ng, nb, na));
+                }
+            }
+        }
+
+        img = argb;
+    }
 }
 
 //==============================================================================
@@ -84,7 +126,13 @@ SharedStudioAssets::SharedStudioAssets()
             auto img = juce::ImageFileFormat::loadFrom (data, static_cast<size_t> (dataSize));
             if (! img.isValid()) continue;
 
-            if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
+            if (resName.containsIgnoreCase ("neon_studios"))
+            {
+                auto n = fitImageToMax (img, 600, 200);
+                removeBlackBackground (n);
+                neonTitleImg = n;
+            }
+            else if (resName.containsIgnoreCase ("logo") || resName.containsIgnoreCase ("pte"))
             {
                 logoImage = fitImageToMax (img, 720, 240);
             }
@@ -1831,11 +1879,22 @@ void BenBocazStudioProEditor::rebuildBackgroundCache()
         g.drawRoundedRectangle (signRect, 5.0f, 1.0f);
         g.restoreState();
 
-        g.setColour (juce::Colour (0xfff6ead4));
-        g.setFont (juce::Font (juce::FontOptions (21.5f).withStyle ("Bold")));
-        g.drawText ("STUDIOS",
-                    juce::Rectangle<int> (header.getX() + 190, header.getY() + 12, 160, 28),
-                    juce::Justification::centredLeft);
+        if (assets->neonTitleImg.isValid())
+        {
+            const juce::Rectangle<float> neonRect (static_cast<float> (header.getX()) + 186.0f,
+                                                   static_cast<float> (header.getY()) + 6.0f,
+                                                   156.0f, 38.0f);
+            g.drawImage (assets->neonTitleImg, neonRect,
+                         juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid | juce::RectanglePlacement::onlyReduceInSize);
+        }
+        else
+        {
+            g.setColour (juce::Colour (0xfff6ead4));
+            g.setFont (juce::Font (juce::FontOptions (21.5f).withStyle ("Bold")));
+            g.drawText ("STUDIOS",
+                        juce::Rectangle<int> (header.getX() + 190, header.getY() + 12, 160, 28),
+                        juce::Justification::centredLeft);
+        }
 
         g.setColour (juce::Colour (0xffe5a94c));
         g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));

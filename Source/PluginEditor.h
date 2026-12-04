@@ -13,6 +13,7 @@ struct SharedStudioAssets
 
     juce::Image chassisImage;
     juce::Image logoImage;
+    juce::Image neonTitleImg;
     juce::Image shangriLaImg, canyonImg, volcanoOpenImg, volcanoClosedImg;
     std::array<juce::Image, 7> sourceImgs;
     std::array<juce::Image, 4> micImgs;

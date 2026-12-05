@@ -3,9 +3,11 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 #include <array>
+#include <cstdint>
+#include <map>
 
 //==============================================================================
-// Caché compartido de imágenes en RAM (1 sola copia para todas las instancias)
+// Cache compartido de imagenes en RAM (1 sola copia para todas las instancias)
 //==============================================================================
 struct SharedStudioAssets
 {
@@ -20,25 +22,33 @@ struct SharedStudioAssets
     std::array<juce::Image, 2> farMicImgs;
 };
 
+//==============================================================================
+// RusticStudioLookAndFeel (Perillas Vintage Baquelita + Bronce con reflejo conico
+// pre-renderizadas en cache Retina 2x para 0% costo de gradientes en GPU)
+//==============================================================================
 class RusticStudioLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     RusticStudioLookAndFeel();
 
     void drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
-                         float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                         juce::Slider& slider) override;
+                           float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
+                           juce::Slider& slider) override;
 
     void drawComboBox (juce::Graphics& g, int width, int height, bool isButtonDown,
                        int buttonX, int buttonY, int buttonW, int buttonH,
                        juce::ComboBox& box) override;
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& button,
-                             const juce::Colour& backgroundColour,
-                             bool isHighlighted, bool isDown) override;
+                               const juce::Colour& backgroundColour,
+                               bool isHighlighted, bool isDown) override;
 
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& button,
                            bool isHighlighted, bool isDown) override;
+
+private:
+    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
+    std::map<int, juce::Image> knobCapCache;
 };
 
 class UserComboBox : public juce::ComboBox
@@ -98,7 +108,8 @@ private:
     struct VisualSnapshot
     {
         bool roomOn = true, phaseSafe = true, mainStereo = false;
-        int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0, soloIdx = -1;
+        int modeIdx = 1, roomIdx = 0, wallsLive = 1, sourceIdx = 0, monitorIdx = 0;
+        std::uint8_t soloMask = 0;
         float pairSpread = 1.0f;
         std::array<float, 4> x {}, y {}, g {};
 
@@ -106,7 +117,7 @@ private:
         {
             if (roomOn != o.roomOn || phaseSafe != o.phaseSafe || mainStereo != o.mainStereo
                 || modeIdx != o.modeIdx || roomIdx != o.roomIdx || wallsLive != o.wallsLive
-                || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloIdx != o.soloIdx
+                || sourceIdx != o.sourceIdx || monitorIdx != o.monitorIdx || soloMask != o.soloMask
                 || std::abs (pairSpread - o.pairSpread) > 0.001f)
                 return true;
 
@@ -120,6 +131,11 @@ private:
             return false;
         }
     };
+
+    inline float loadP (const std::atomic<float>* ptr) const noexcept
+    {
+        return ptr != nullptr ? ptr->load (std::memory_order_relaxed) : 0.0f;
+    }
 
     void timerCallback() override;
     VisualSnapshot captureSnapshot() const;
@@ -138,7 +154,18 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     juce::SharedResourcePointer<SharedStudioAssets> assets;
 
-    // Caché del fondo de sala ya escalado al tamaño exacto del pad (ahorro de GPU)
+    // Punteros cacheados (cero busquedas de strings en timerCallback/paint)
+    std::atomic<float>* pRoomOn = nullptr;
+    std::atomic<float>* pPhaseAlign = nullptr;
+    std::atomic<float>* pMainStereo = nullptr;
+    std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pRoom = nullptr;
+    std::atomic<float>* pWalls = nullptr;
+    std::atomic<float>* pSource = nullptr;
+    std::atomic<float>* pMonitorType = nullptr;
+    std::atomic<float>* pPairSpread = nullptr;
+    std::array<std::atomic<float>*, 4> pMicX {}, pMicY {}, pMicGain {};
+
     juce::Image cachedRoomBg;
     int cachedRoomIdx = -1;
     int cachedWallsLive = -1;
@@ -189,7 +216,9 @@ private:
     AnalogVuMeter vuMeter;
     Studio4MicStagePad roomPad;
 
-    // Caché pre-renderizado del fondo estático completo (ahorro de GPU)
+    // Puntero cacheado en editor (cero busquedas de strings en timerCallback)
+    std::atomic<float>* pMode = nullptr;
+
     juce::Image cachedBgImage;
     bool cachedBgExpanded = false;
     int cachedBgW = 0;
@@ -210,10 +239,10 @@ private:
     juce::ComboBox presetBox;
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };
     juce::ToggleButton link34Btn     { "LINK 3+4" };
-    juce::TextButton centerSelBtn   { "CENTER MIC" };
-    juce::ToggleButton hqModeBtn     { "MIXING 4x HQ" };
-    juce::TextButton tipsBtn        { "i TIPS" };
-    juce::TextButton expandStageBtn { "EXPAND STAGE" };
+    juce::TextButton centerSelBtn    { "CENTER MIC" };
+    juce::ToggleButton hqModeBtn     { "MIXING 2x HQ" };
+    juce::TextButton tipsBtn         { "i TIPS" };
+    juce::TextButton expandStageBtn  { "EXPAND STAGE" };
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };
     juce::TextButton mic1SelBtn, mic2SelBtn, mic3SelBtn, mic4SelBtn;

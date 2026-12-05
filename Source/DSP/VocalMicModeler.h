@@ -15,10 +15,8 @@ public:
         transDetectHp.prepare (sr);
         transDetectHp.setHighPass (800.0f, 0.7071f);
 
-        harshHp.prepare (sr);
-        harshHp.setHighPass (2600.0f, 0.7071f);
-        harshLp.prepare (sr);
-        harshLp.setLowPass  (5600.0f, 0.7071f);
+        harshBp.prepare (sr);
+        harshBp.setBandPass (3800.0f, 1.15f);
 
         sibDetectHp.prepare (sr);
         sibDetectHp.setHighPass (6200.0f, 0.7071f);
@@ -45,7 +43,7 @@ public:
         invLow.reset(); invMid1.reset(); invMid2.reset(); invHigh.reset();
         tgtLow.reset(); tgtMid1.reset(); tgtMid2.reset(); tgtHigh.reset();
         transDetectHp.reset();
-        harshHp.reset(); harshLp.reset();
+        harshBp.reset();
         sibDetectHp.reset();
 
         capEnv.fill (0.0f);
@@ -118,10 +116,10 @@ public:
         }
 
         static constexpr std::array<std::array<float, 3>, 4> transMatrix {{
-            { -0.10f,   0.04f,  -0.14f }, // 0: Shure SM27
-            {  0.25f,   0.36f,   0.14f }, // 1: Shure SM57
-            {  0.30f,   0.42f,   0.18f }, // 2: Shure SM7B
-            { -0.08f,   0.08f,  -0.12f }  // 3: Generic LDC
+            { -0.10f,   0.04f,  -0.14f },
+            {  0.25f,   0.36f,   0.14f },
+            {  0.30f,   0.42f,   0.18f },
+            { -0.08f,   0.08f,  -0.12f }
         }};
         transientAmount = transMatrix[static_cast<size_t> (sourceIdx)][static_cast<size_t> (targetIdx)];
     }
@@ -159,7 +157,6 @@ public:
             numCh > 1 ? buffer.getWritePointer (1) : nullptr
         };
 
-        // Detección rápida Dual-Mono (si L == R procesamos 1 solo canal y copiamos)
         bool isDualMono = (numCh == 2);
         if (isDualMono)
         {
@@ -181,9 +178,14 @@ public:
         const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f;
         const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f;
         const float capFactor    = (targetIdx == 1) ? 0.10f : 0.16f;
+        const bool isTubeMic     = (targetIdx == 0);
         const bool boostTrans    = (transientAmount > 0.005f);
         const bool softTrans     = (transientAmount < -0.005f);
         const float transScale   = boostTrans ? (transientAmount * 2.2f) : (-transientAmount * 2.4f);
+
+        constexpr float c800Bias = 0.08f;
+        const float c800BiasTanh = AnalogDspFast::fastTanh (c800Bias);
+        const float c800InvSlope = 1.0f / (1.0f - c800BiasTanh * c800BiasTanh);
 
         const auto savedInSmooth  = smInGain;
         const auto savedOutSmooth = smOutGain;
@@ -211,7 +213,6 @@ public:
 
                 float x = data[i] * inG;
 
-                // 1. De-voicing del micrófono real + cápsula destino (biquads directos sin ramas)
                 x = invLow.processSample  (ch, x);
                 x = invMid1.processSample (ch, x);
                 x = invMid2.processSample (ch, x);
@@ -222,7 +223,6 @@ public:
                 x = tgtMid2.processSample (ch, x);
                 x = tgtHigh.processSample (ch, x);
 
-                // 2. Emulación física de transientes
                 const float tSig = std::abs (transDetectHp.processSample (ch, x));
                 lTransFastEnv += transFastCoeff * (tSig - lTransFastEnv);
                 lTransSlowEnv += transSlowCoeff * (tSig - lTransSlowEnv);
@@ -233,14 +233,15 @@ public:
                 else if (softTrans)
                     x /= (1.0f + std::clamp (transDelta * transScale, 0.0f, 0.25f));
 
-                // 3. Micro-dinámica natural de diafragma
                 const float absX = std::abs (x);
                 const float cCoeff = (absX > lCapEnv) ? envAtkCoeff : envRelCoeff;
                 lCapEnv += cCoeff * (absX - lCapEnv);
                 x /= (1.0f + lCapEnv * capFactor);
 
-                // 4A. Control dinámico relativo de aspereza (2.6 - 5.6 kHz)
-                const float harshBand = harshLp.processSample (ch, harshHp.processSample (ch, x));
+                if (isTubeMic)
+                    x = (AnalogDspFast::fastTanh (x + c800Bias) - c800BiasTanh) * c800InvSlope;
+
+                const float harshBand = harshBp.processSample (ch, x);
                 const float absHarsh  = std::abs (harshBand);
                 const float hCoeff    = (absHarsh > lHarshEnv) ? harshAtkCoeff : harshRelCoeff;
                 lHarshEnv += hCoeff * (absHarsh - lHarshEnv);
@@ -248,7 +249,6 @@ public:
                 const float harshOver = std::max (0.0f, lHarshEnv - (0.035f + lCapEnv * 0.28f));
                 x -= harshBand * std::clamp (harshOver * 2.2f, 0.0f, harshMaxDuck);
 
-                // 4B. Control dinámico relativo de sibilancias (6.2 kHz+)
                 const float sibBand = sibDetectHp.processSample (ch, x);
                 const float absSib  = std::abs (sibBand);
                 const float sCoeff  = (absSib > lSibEnv) ? sibAtkCoeff : sibRelCoeff;
@@ -257,7 +257,6 @@ public:
                 const float sibOver = std::max (0.0f, lSibEnv - (0.025f + lCapEnv * 0.22f));
                 x -= sibBand * std::clamp (sibOver * 2.6f, 0.0f, sibMaxDuck);
 
-                // 5. DC blocker limpio
                 const float dc = x - lDcIn + dcCoeff * lDcOut;
                 lDcIn  = x;
                 lDcOut = dc;
@@ -289,7 +288,7 @@ public:
             tgtLow.syncRightFromLeft();  tgtMid1.syncRightFromLeft();
             tgtMid2.syncRightFromLeft(); tgtHigh.syncRightFromLeft();
             transDetectHp.syncRightFromLeft();
-            harshHp.syncRightFromLeft(); harshLp.syncRightFromLeft();
+            harshBp.syncRightFromLeft();
             sibDetectHp.syncRightFromLeft();
 
             capEnv[1]       = capEnv[0];
@@ -336,13 +335,13 @@ private:
                            1.0f + alpha, -2.0f * cosw, 1.0f - alpha);
         }
 
-        void setLowPass (float freq, float q = 0.7071f)
+        void setBandPass (float freq, float q = 1.0f)
         {
-            freq = std::clamp (freq, 40.0f, static_cast<float> (sr * 0.45));
+            freq = std::clamp (freq, 30.0f, static_cast<float> (sr * 0.45));
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
             const float cosw = std::cos (w0);
-            const float alpha = std::sin (w0) / (2.0f * std::max (0.1f, q));
-            setNormalized ((1.0f - cosw) * 0.5f, 1.0f - cosw, (1.0f - cosw) * 0.5f,
+            const float alpha = std::sin (w0) / (2.0f * std::max (0.15f, q));
+            setNormalized (alpha, 0.0f, -alpha,
                            1.0f + alpha, -2.0f * cosw, 1.0f - alpha);
         }
 
@@ -423,7 +422,7 @@ private:
 
     FastStaticBiquad invLow, invMid1, invMid2, invHigh;
     FastStaticBiquad tgtLow, tgtMid1, tgtMid2, tgtHigh;
-    FastStaticBiquad transDetectHp, harshHp, harshLp, sibDetectHp;
+    FastStaticBiquad transDetectHp, harshBp, sibDetectHp;
 
     juce::SmoothedValue<float> smInGain { 1.0f }, smOutGain { 1.0f };
     float envAtkCoeff = 0.01f, envRelCoeff = 0.0005f;

@@ -88,9 +88,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseAlign", "Phase Safe Auto-Align", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("phaseInvert", "Polarity Invert", false));
-    p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 4x HQ (OFF = Tracking 0ms)", true));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("hqMode", "Mixing 2x HQ (OFF = Tracking 0ms)", true));
 
-    // Emulador de Micrófonos Vocales con Input y Output independientes
+    // Emulador de Microfonos Vocales con Input y Output independientes
     p.push_back (std::make_unique<juce::AudioParameterBool> ("vocalModOn", "Vocal Mic Mod ON", false));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "vocalSrcMic", "Input Mic", juce::StringArray { "Shure SM27", "Shure SM57", "Shure SM7B", "Generic LDC" }, 2));
@@ -99,7 +99,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalInGain",  "Mic Mod Input (dB)",  -18.0f, 18.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalOutGain", "Mic Mod Output (dB)", -18.0f, 18.0f, 0.0f));
 
-    // Sala Rústica independiente, 7 Fuentes, Estéreo, DE-MUD y AIR / TAIL
+    // Sala Rustica independiente, 7 Fuentes, Estereo, DE-MUD (solo Sala) y AIR / TAIL
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomOn", "Room Stage Power", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Room De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Main Mic Stereo", false));
@@ -123,7 +123,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("consoleDrive", "Tube / Tape Drive", 0.0f, 1.0f, 0.20f));
 
-    // 4 Atriles: 1:MAIN, 2:ROOM PAIR, 3:FAR L (izquierda), 4:FAR R (derecha)
+    // 4 Atriles: 1:MAIN, 2:ROOM PAIR, 3:FAR L, 4:FAR R
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1X", "Main Stand X", -1.0f, 1.0f,  0.00f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Y", "Main Stand Y",  0.0f, 1.0f,  0.18f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic1Gain", "Main Level", 0.0f, 1.5f,  1.00f));
@@ -140,7 +140,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Y", "Far R Stand Y",  0.0f, 1.0f,  0.78f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("mic4Gain", "Far R Level", 0.0f, 1.5f,  0.00f));
 
-    // Cámaras Subterráneas con ON/OFF
+    // Camaras Subterraneas con ON/OFF (sin DE-MUD)
     p.push_back (std::make_unique<juce::AudioParameterBool> ("chamberOn", "Chamber Power", true));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "chamberType", "Chamber", juce::StringArray {
@@ -184,11 +184,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "parCompRoute", "Parallel Target", juce::StringArray { "All Bus", "Room Mics", "Chamber" }, 1));
 
-    // Master Output
+    // Master Output & Input
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("outputGain", "Output (dB)", -18.0f, 12.0f, 0.0f));
-    // Master Input
-    p.push_back (std::make_unique<juce::AudioParameterFloat> ("inputGain", "Input (dB)", -18.0f, 18.0f, 0.0f));
-    
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("inputGain",  "Input (dB)",  -18.0f, 18.0f, 0.0f));
+
     return { p.begin(), p.end() };
 }
 
@@ -267,7 +266,6 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
     }
 
     const int eqType      = static_cast<int> (loadParam (pEqType));
-    const int tubeModel   = static_cast<int> (loadParam (pEqTubeModel));
     const float hpf       = loadParam (pEqHpf);
     const int lowFreqIdx  = static_cast<int> (loadParam (pEqLowFreq));
     const float low       = loadParam (pEqLow);
@@ -276,13 +274,13 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
     const int highFreqIdx = static_cast<int> (loadParam (pEqHighFreq));
     const float high      = loadParam (pEqHigh);
 
-    if (force || eqType != lastEqType || tubeModel != lastTubeModel
+    if (force || eqType != lastEqType
         || lowFreqIdx != lastLowF || midFreqIdx != lastMidF || highFreqIdx != lastHighF
         || std::abs (hpf - lastHpf) > 0.05f || std::abs (low - lastLow) > 0.01f
         || std::abs (mid - lastMid) > 0.01f || std::abs (high - lastHigh) > 0.01f)
     {
-        consoleChain.updateEq (eqType, hpf, lowFreqIdx, low, midFreqIdx, mid, highFreqIdx, high, false, tubeModel);
-        lastEqType = eqType; lastTubeModel = tubeModel;
+        consoleChain.updateEq (eqType, hpf, lowFreqIdx, low, midFreqIdx, mid, highFreqIdx, high);
+        lastEqType = eqType;
         lastLowF = lowFreqIdx; lastMidF = midFreqIdx; lastHighF = highFreqIdx;
         lastHpf = hpf; lastLow = low; lastMid = mid; lastHigh = high;
     }
@@ -330,7 +328,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.phaseInvert       = loadParam (pPhaseInvert) >= 0.5f;
     cfg.mainStereo        = loadParam (pMainStereo) >= 0.5f;
     cfg.deMudOn           = loadParam (pRoomDeMud) >= 0.5f;
-    cfg.soloStandIdx      = soloStandIndex.load (std::memory_order_relaxed);
+    cfg.soloMask          = soloMask.load (std::memory_order_relaxed);
     cfg.pairSpread        = loadParam (pPairSpread);
     cfg.roomAirTail       = loadParam (pRoomAirTail);
     cfg.roomParallelCrush = parOn && (parRoute == 1);
@@ -343,7 +341,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     acousticEngine.processMultiMicRoom (buffer, cfg);
 }
 
-void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& buffer, bool speakerBreakup, bool hqMode)
+void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& buffer, bool hqMode)
 {
     const int order    = static_cast<int> (loadParam (pChainOrder));
     const bool parOn   = loadParam (pParCompOn) >= 0.5f;
@@ -359,7 +357,6 @@ void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& 
     s.parallelAmount = loadParam (pParCompAmt);
     s.tubeCircuit    = static_cast<int> (loadParam (pEqTubeModel));
     s.tubeDrive      = loadParam (pConsoleDrive);
-    s.speakerBreakup = speakerBreakup;
 
     consoleChain.processBlock (buffer, s);
 }
@@ -379,7 +376,7 @@ void BenBocazStudioProProcessor::processChamberStage (const juce::AudioBuffer<fl
     const float parAmt  = loadParam (pParCompAmt);
 
     acousticEngine.processChamber (feedBuffer, outputBuffer, chamberScratch, enabled, chType, chMix, chDec, chPre, chWid,
-                                   false, parOn && (parRoute == 2), parAmt);
+                                   parOn && (parRoute == 2), parAmt);
 }
 
 void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -391,9 +388,11 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
+
     const float targetInGain = juce::Decibels::decibelsToGain (loadParam (pInputGain));
     smoothedInGain.setTargetValue (targetInGain);
     smoothedInGain.applyGain (buffer, numSamples);
+
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
     {
@@ -410,22 +409,22 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     if (buffer.getNumChannels() >= 2)
     {
-        const int modeIdx  = static_cast<int> (loadParam (pMode));
-        const int order    = static_cast<int> (loadParam (pChainOrder));
-        const bool roomOn  = loadParam (pRoomOn) >= 0.5f;
-        const bool phaseOk = loadParam (pPhaseAlign) >= 0.5f;
-        const int soloIdx  = soloStandIndex.load (std::memory_order_relaxed);
+        const int modeIdx       = static_cast<int> (loadParam (pMode));
+        const int order         = static_cast<int> (loadParam (pChainOrder));
+        const bool roomOn       = loadParam (pRoomOn) >= 0.5f;
+        const bool phaseOk      = loadParam (pPhaseAlign) >= 0.5f;
+        const std::uint8_t mask = soloMask.load (std::memory_order_relaxed);
         const bool chamberActive = (loadParam (pChamberOn) >= 0.5f)
                                    && (loadParam (pChamberMix) > 0.001f);
-        constexpr bool hasSpeaker = false;
 
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
         float extraPreDelayMs = 0.0f;
+        const bool mainSoloOk = (mask == 0) || ((mask & 0x01u) != 0);
         const bool mainActive = roomOn && (modeIdx == 1)
                                 && (loadParam (pMicGain[0]) > 0.005f)
-                                && (soloIdx < 0 || soloIdx == 0);
+                                && mainSoloOk;
         if (mainActive && ! phaseOk)
         {
             extraPreDelayMs += AcousticEngine::computeMainDirectDelayMs (
@@ -436,7 +435,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
         if (order == 0 || order == 1)
         {
-            processConsoleStage (buffer, hasSpeaker, hqMode);
+            processConsoleStage (buffer, hqMode);
             processSourceVoicingStage (buffer, roomOn);
 
             if (chamberActive)
@@ -452,7 +451,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         {
             processSourceVoicingStage (buffer, roomOn);
             processRoomStage (buffer, modeIdx, roomOn);
-            processConsoleStage (buffer, hasSpeaker, hqMode);
+            processConsoleStage (buffer, hqMode);
 
             if (chamberActive)
             {
@@ -474,7 +473,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
             processRoomStage (buffer, modeIdx, roomOn);
             processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
-            processConsoleStage (buffer, hasSpeaker, hqMode);
+            processConsoleStage (buffer, hqMode);
         }
     }
 

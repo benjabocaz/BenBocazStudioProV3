@@ -210,7 +210,7 @@ SharedStudioAssets::SharedStudioAssets()
 }
 
 //==============================================================================
-// RusticStudioLookAndFeel (Perillas Hardware Vintage en Baquelita + Bronce)
+// RusticStudioLookAndFeel (Baquelita + Bronce torneado con reflejo conico 2x)
 //==============================================================================
 RusticStudioLookAndFeel::RusticStudioLookAndFeel()
 {
@@ -223,6 +223,103 @@ RusticStudioLookAndFeel::RusticStudioLookAndFeel()
     setColour (juce::PopupMenu::highlightedTextColourId, juce::Colour (0xff14100d));
     setColour (juce::TextButton::textColourOffId, juce::Colour (0xfff2e6d0));
     setColour (juce::TextButton::textColourOnId, juce::Colour (0xff14100d));
+}
+
+const juce::Image& RusticStudioLookAndFeel::getOrCreateKnobCapCache (int diameterPx)
+{
+    const int d = std::clamp (diameterPx, 16, 160);
+    auto it = knobCapCache.find (d);
+    if (it != knobCapCache.end())
+        return it->second;
+
+    constexpr int scale = 2;
+    const int pad = 6 * scale;
+    const int imgSize = d * scale + pad * 2;
+    juce::Image img (juce::Image::ARGB, imgSize, imgSize, true);
+
+    const float cx = static_cast<float> (imgSize) * 0.5f;
+    const float cy = static_cast<float> (imgSize) * 0.5f;
+    const float R  = static_cast<float> (d * scale) * 0.5f;
+    const float capR = R * 0.70f;
+
+    {
+        juce::Graphics g (img);
+        for (int s = 3; s >= 1; --s)
+        {
+            const float spread = static_cast<float> (s) * 2.2f;
+            const float alpha  = 0.18f * static_cast<float> (4 - s);
+            g.setColour (juce::Colours::black.withAlpha (alpha));
+            g.fillEllipse (cx - R + 1.2f, cy - R + 3.4f * scale + spread * 0.35f,
+                           R * 2.0f + spread * 0.25f, R * 2.0f + spread * 0.25f);
+        }
+
+        // Falda exterior en baquelita vintage oscura
+        juce::ColourGradient skirt (juce::Colour (0xff3c332c), cx - R * 0.55f, cy - R * 0.55f,
+                                    juce::Colour (0xff0d0a08), cx + R * 0.65f, cy + R * 0.65f, true);
+        g.setGradientFill (skirt);
+        g.fillEllipse (cx - R, cy - R, R * 2.0f, R * 2.0f);
+
+        g.setColour (juce::Colour (0xff7a6448).withAlpha (0.68f));
+        g.drawEllipse (cx - R + 1.0f, cy - R + 1.0f, R * 2.0f - 2.0f, R * 2.0f - 2.0f, 1.5f);
+    }
+
+    // Tapa central de bronce torneado con reflejo anisotropico conico real + micro-surcos
+    {
+        juce::Image::BitmapData bm (img, juce::Image::BitmapData::readWrite);
+        const int x0 = std::max (0, static_cast<int> (std::floor (cx - capR - 2.0f)));
+        const int x1 = std::min (imgSize - 1, static_cast<int> (std::ceil  (cx + capR + 2.0f)));
+        const int y0 = std::max (0, static_cast<int> (std::floor (cy - capR - 2.0f)));
+        const int y1 = std::min (imgSize - 1, static_cast<int> (std::ceil  (cy + capR + 2.0f)));
+
+        for (int py = y0; py <= y1; ++py)
+        {
+            const float dy = static_cast<float> (py) - cy;
+            for (int px = x0; px <= x1; ++px)
+            {
+                const float dx = static_cast<float> (px) - cx;
+                const float dist = std::hypot (dx, dy);
+                if (dist > capR + 1.0f) continue;
+
+                const float ang = std::atan2 (dy, dx);
+                const float c2 = std::cos (2.0f * (ang + 0.68f));
+                const float c1 = std::cos (ang + 2.35f);
+                const float rNorm = std::clamp (dist / capR, 0.0f, 1.0f);
+                const float rings = 0.032f * std::sin (dist * 1.45f);
+
+                float lum = 0.56f + 0.28f * c2 + 0.10f * c1 + rings;
+                if (rNorm > 0.88f)
+                    lum += (rNorm - 0.88f) * 1.25f * (0.4f + 0.6f * std::max (0.0f, c1));
+
+                lum = std::clamp (lum, 0.18f, 0.96f);
+
+                // Tinte bronce calido envejecido
+                const auto rCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 238.0f)), 0, 255));
+                const auto gCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 184.0f)), 0, 255));
+                const auto bCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 108.0f)), 0, 255));
+
+                if (dist <= capR - 0.6f)
+                {
+                    bm.setPixelColour (px, py, juce::Colour::fromRGBA (rCol, gCol, bCol, 255));
+                }
+                else
+                {
+                    const float edgeAlpha = std::clamp (capR + 0.6f - dist, 0.0f, 1.0f);
+                    const auto existing = bm.getPixelColour (px, py);
+                    const auto blended = existing.interpolatedWith (juce::Colour::fromRGBA (rCol, gCol, bCol, 255), edgeAlpha);
+                    bm.setPixelColour (px, py, blended);
+                }
+            }
+        }
+    }
+
+    {
+        juce::Graphics g (img);
+        g.setColour (juce::Colour (0xffd9ab62).withAlpha (0.68f));
+        g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.5f);
+    }
+
+    auto res = knobCapCache.emplace (d, std::move (img));
+    return res.first->second;
 }
 
 void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -250,31 +347,24 @@ void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y,
         g.fillEllipse (tx - dotR, ty - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
-    g.setColour (juce::Colours::black.withAlpha (0.72f));
-    g.fillEllipse (cx - radius + 1.5f, cy - radius + 3.8f, radius * 2.0f, radius * 2.0f);
-
-    juce::ColourGradient skirt (juce::Colour (0xff362f29), cx - radius * 0.55f, cy - radius * 0.55f,
-                                juce::Colour (0xff0f0c0a), cx + radius * 0.65f, cy + radius * 0.65f, true);
-    g.setGradientFill (skirt);
-    g.fillEllipse (cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
-
-    g.setColour (juce::Colour (0xff6e5a42).withAlpha (0.65f));
-    g.drawEllipse (cx - radius + 0.5f, cy - radius + 0.5f, radius * 2.0f - 1.0f, radius * 2.0f - 1.0f, 1.0f);
-
-    const float capR = radius * 0.68f;
-    juce::ColourGradient cap (juce::Colour (0xff9e7a47), cx - capR * 0.45f, cy - capR * 0.50f,
-                              juce::Colour (0xff2b2014), cx + capR * 0.55f, cy + capR * 0.55f, true);
-    g.setGradientFill (cap);
-    g.fillEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f);
-
-    g.setColour (juce::Colour (0xffd9ab62).withAlpha (0.72f));
-    g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.05f);
+    const int diamInt = std::max (16, static_cast<int> (std::round (radius * 2.0f)));
+    const auto& capImg = getOrCreateKnobCapCache (diamInt);
+    const float drawSize = static_cast<float> (diamInt) + 12.0f;
+    g.drawImage (capImg,
+                 juce::Rectangle<float> (cx - drawSize * 0.5f, cy - drawSize * 0.5f, drawSize, drawSize),
+                 juce::RectanglePlacement::stretchToFit);
 
     juce::Path pointer;
-    pointer.addRoundedRectangle (-1.5f, -radius * 0.88f, 3.0f, radius * 0.52f, 1.4f);
+    pointer.addRoundedRectangle (-1.5f, -radius * 0.86f, 3.0f, radius * 0.48f, 1.3f);
     pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xfffaf0dc));
+    g.setColour (juce::Colour (0xff1a130c));
     g.fillPath (pointer);
+
+    juce::Path tip;
+    tip.addRoundedRectangle (-0.75f, -radius * 0.82f, 1.5f, radius * 0.28f, 0.7f);
+    tip.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
+    g.setColour (juce::Colour (0xfffdf3df));
+    g.fillPath (tip);
 }
 
 void RusticStudioLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool,
@@ -339,9 +429,13 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
 }
 
 //==============================================================================
-// AnalogVuMeter (Solo repinta cuando la aguja realmente se mueve: 0% en pausa)
+// AnalogVuMeter (Opaco + 24 Hz — minimo costo GPU)
 //==============================================================================
-AnalogVuMeter::AnalogVuMeter (BenBocazStudioProProcessor& proc) : processor (proc) { startTimerHz (30); }
+AnalogVuMeter::AnalogVuMeter (BenBocazStudioProProcessor& proc) : processor (proc)
+{
+    setOpaque (true);
+    startTimerHz (24);
+}
 
 void AnalogVuMeter::timerCallback()
 {
@@ -351,10 +445,10 @@ void AnalogVuMeter::timerCallback()
     else
         target = juce::jmap (std::clamp (processor.getOutputVuDb(), -36.0f, 3.0f), -36.0f, 3.0f, 0.0f, 1.0f);
 
-    const float next = smoothedNeedle * 0.72f + target * 0.28f;
+    const float next = smoothedNeedle * 0.70f + target * 0.30f;
     smoothedNeedle = (std::abs (next - target) < 0.0005f) ? target : next;
 
-    if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0012f)
+    if (std::abs (smoothedNeedle - lastPaintedNeedle) > 0.0014f)
     {
         lastPaintedNeedle = smoothedNeedle;
         repaint();
@@ -363,6 +457,8 @@ void AnalogVuMeter::timerCallback()
 
 void AnalogVuMeter::paint (juce::Graphics& g)
 {
+    g.fillAll (juce::Colour (0xff120e0b));
+
     auto r = getLocalBounds().toFloat().reduced (1.0f);
     g.setColour (juce::Colour (0xff120e0b));
     g.fillRoundedRectangle (r, 5.0f);
@@ -404,12 +500,32 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
-// Studio4MicStagePad (Repintado inteligente + Fondo de sala Retina 2x cacheado)
+// Studio4MicStagePad (Opaco + Punteros cacheados + 15 Hz polling + Solo Multiple)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
     : processor (proc), apvts (proc.apvts)
 {
-    startTimerHz (24);
+    setOpaque (true);
+
+    pRoomOn      = apvts.getRawParameterValue ("roomOn");
+    pPhaseAlign  = apvts.getRawParameterValue ("phaseAlign");
+    pMainStereo  = apvts.getRawParameterValue ("mainStereo");
+    pMode        = apvts.getRawParameterValue ("mode");
+    pRoom        = apvts.getRawParameterValue ("room");
+    pWalls       = apvts.getRawParameterValue ("walls");
+    pSource      = apvts.getRawParameterValue ("source");
+    pMonitorType = apvts.getRawParameterValue ("monitorType");
+    pPairSpread  = apvts.getRawParameterValue ("pairSpread");
+
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const juce::String pfx = "mic" + juce::String (static_cast<int> (i) + 1);
+        pMicX[i]    = apvts.getRawParameterValue (pfx + "X");
+        pMicY[i]    = apvts.getRawParameterValue (pfx + "Y");
+        pMicGain[i] = apvts.getRawParameterValue (pfx + "Gain");
+    }
+
+    startTimerHz (15);
 }
 
 Studio4MicStagePad::~Studio4MicStagePad()
@@ -462,23 +578,23 @@ void Studio4MicStagePad::endDragGesture()
 Studio4MicStagePad::VisualSnapshot Studio4MicStagePad::captureSnapshot() const
 {
     VisualSnapshot s;
-    s.roomOn     = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
-    s.phaseSafe  = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
-    s.mainStereo = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
-    s.modeIdx    = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-    s.roomIdx    = static_cast<int> (apvts.getRawParameterValue ("room")->load());
-    s.wallsLive  = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
-    s.sourceIdx  = static_cast<int> (apvts.getRawParameterValue ("source")->load());
-    s.monitorIdx = static_cast<int> (apvts.getRawParameterValue ("monitorType")->load());
-    s.soloIdx    = processor.getSoloStand();
-    s.pairSpread = apvts.getRawParameterValue ("pairSpread")->load();
+    s.roomOn     = loadP (pRoomOn) >= 0.5f;
+    s.phaseSafe  = loadP (pPhaseAlign) >= 0.5f;
+    s.mainStereo = loadP (pMainStereo) >= 0.5f;
+    s.modeIdx    = static_cast<int> (loadP (pMode));
+    s.roomIdx    = static_cast<int> (loadP (pRoom));
+    s.wallsLive  = static_cast<int> (loadP (pWalls));
+    s.sourceIdx  = static_cast<int> (loadP (pSource));
+    s.monitorIdx = static_cast<int> (loadP (pMonitorType));
+    s.soloMask   = processor.getSoloMask();
+    s.pairSpread = loadP (pPairSpread);
 
-    s.x = { apvts.getRawParameterValue ("mic1X")->load(), apvts.getRawParameterValue ("mic2X")->load(),
-            apvts.getRawParameterValue ("mic3X")->load(), apvts.getRawParameterValue ("mic4X")->load() };
-    s.y = { apvts.getRawParameterValue ("mic1Y")->load(), apvts.getRawParameterValue ("mic2Y")->load(),
-            apvts.getRawParameterValue ("mic3Y")->load(), apvts.getRawParameterValue ("mic4Y")->load() };
-    s.g = { apvts.getRawParameterValue ("mic1Gain")->load(), apvts.getRawParameterValue ("mic2Gain")->load(),
-            apvts.getRawParameterValue ("mic3Gain")->load(), apvts.getRawParameterValue ("mic4Gain")->load() };
+    for (size_t i = 0; i < 4; ++i)
+    {
+        s.x[i] = loadP (pMicX[i]);
+        s.y[i] = loadP (pMicY[i]);
+        s.g[i] = loadP (pMicGain[i]);
+    }
     return s;
 }
 
@@ -498,7 +614,7 @@ void Studio4MicStagePad::timerCallback()
 
 void Studio4MicStagePad::setSelectedStand (int idx)
 {
-    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
+    const int modeIdx = static_cast<int> (loadP (pMode));
     int clamped = std::clamp (idx, 0, 3);
     if (modeIdx == 0 && clamped == 0)
         clamped = 1;
@@ -524,10 +640,10 @@ void Studio4MicStagePad::centerStand (int idx)
 
 juce::Point<float> Studio4MicStagePad::getStandBasePos (int idx, juce::Rectangle<float> area) const
 {
-    const juce::String pfx = "mic" + juce::String (idx + 1);
-    const float mx = apvts.getRawParameterValue (pfx + "X")->load();
-    const float my = apvts.getRawParameterValue (pfx + "Y")->load();
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 2);
+    const auto i = static_cast<size_t> (std::clamp (idx, 0, 3));
+    const float mx = loadP (pMicX[i]);
+    const float my = loadP (pMicY[i]);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
 
     const float yTopRatio = (roomIdx == 2) ? 0.65f : 0.75f;
     const float yBotPad   = (roomIdx == 2) ? 12.0f : 14.0f;
@@ -544,8 +660,9 @@ juce::Point<float> Studio4MicStagePad::getStandBasePos (int idx, juce::Rectangle
 
 float Studio4MicStagePad::getStandScale (int idx) const
 {
-    const float my = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Y")->load();
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 2);
+    const auto i = static_cast<size_t> (std::clamp (idx, 0, 3));
+    const float my = loadP (pMicY[i]);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
     const float minScale = (roomIdx == 2) ? 0.64f : 0.78f;
     const float maxScale = (roomIdx == 2) ? 1.18f : 1.20f;
     return juce::jmap (my, 0.0f, 1.0f, minScale, maxScale);
@@ -572,15 +689,16 @@ juce::Rectangle<float> Studio4MicStagePad::getStandTagRect (int idx, juce::Recta
 
 int Studio4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const
 {
-    const int modeIdx = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-    const int rawSoloIdx = processor.getSoloStand();
-    const int effectiveSolo = (modeIdx == 0 && rawSoloIdx == 0) ? -1 : rawSoloIdx;
+    const int modeIdx = static_cast<int> (loadP (pMode));
+    std::uint8_t effectiveMask = processor.getSoloMask();
+    if (modeIdx == 0) effectiveMask &= static_cast<std::uint8_t> (~0x01u);
+    const bool anySolo = (effectiveMask != 0);
 
     auto isStandVisible = [&] (int i)
     {
         if (modeIdx == 0 && i == 0) return false;
-        if (effectiveSolo >= 0 && effectiveSolo != i) return false;
-        return apvts.getRawParameterValue ("mic" + juce::String (i + 1) + "Gain")->load() > 0.005f;
+        if (anySolo && (((effectiveMask >> i) & 0x01u) == 0)) return false;
+        return loadP (pMicGain[static_cast<size_t> (i)]) > 0.005f;
     };
 
     for (int i = 3; i >= 0; --i)
@@ -738,16 +856,18 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
 
 void Studio4MicStagePad::paint (juce::Graphics& g)
 {
+    g.fillAll (juce::Colour (0xff1a1511));
+
     auto area = getLocalBounds().toFloat().reduced (2.0f);
-    const bool roomIsOn   = apvts.getRawParameterValue ("roomOn")->load() >= 0.5f;
-    const int modeIdx     = static_cast<int> (apvts.getRawParameterValue ("mode")->load());
-    const int roomIdx     = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 2);
-    const int wallsLive   = static_cast<int> (apvts.getRawParameterValue ("walls")->load());
-    const int sourceIdx   = static_cast<int> (apvts.getRawParameterValue ("source")->load());
-    const int monitorIdx  = static_cast<int> (apvts.getRawParameterValue ("monitorType")->load());
-    const bool phaseOk    = apvts.getRawParameterValue ("phaseAlign")->load() >= 0.5f;
-    const bool mainStereo = apvts.getRawParameterValue ("mainStereo")->load() >= 0.5f;
-    const float pairW     = apvts.getRawParameterValue ("pairSpread")->load();
+    const bool roomIsOn   = loadP (pRoomOn) >= 0.5f;
+    const int modeIdx     = static_cast<int> (loadP (pMode));
+    const int roomIdx     = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
+    const int wallsLive   = static_cast<int> (loadP (pWalls));
+    const int sourceIdx   = static_cast<int> (loadP (pSource));
+    const int monitorIdx  = static_cast<int> (loadP (pMonitorType));
+    const bool phaseOk    = loadP (pPhaseAlign) >= 0.5f;
+    const bool mainStereo = loadP (pMainStereo) >= 0.5f;
+    const float pairW     = loadP (pPairSpread);
 
     juce::Path clip;
     clip.addRoundedRectangle (area, 6.0f);
@@ -873,9 +993,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 
     if (linkAirDecca && roomIsOn)
     {
-        const float g3 = apvts.getRawParameterValue ("mic3Gain")->load();
-        const float g4 = apvts.getRawParameterValue ("mic4Gain")->load();
-        if (g3 > 0.005f && g4 > 0.005f)
+        if (loadP (pMicGain[2]) > 0.005f && loadP (pMicGain[3]) > 0.005f)
         {
             const auto p3 = getStandBasePos (2, area);
             const auto p4 = getStandBasePos (3, area);
@@ -888,9 +1006,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     std::array<int, 4> order { 0, 1, 2, 3 };
     std::sort (order.begin(), order.end(), [this] (int a, int b)
     {
-        const float ya = apvts.getRawParameterValue ("mic" + juce::String (a + 1) + "Y")->load();
-        const float yb = apvts.getRawParameterValue ("mic" + juce::String (b + 1) + "Y")->load();
-        return ya < yb;
+        return loadP (pMicY[static_cast<size_t> (a)]) < loadP (pMicY[static_cast<size_t> (b)]);
     });
 
     static const std::array<juce::String, 4> baseNames { "MAIN", "ROOM PAIR", "FAR L", "FAR R" };
@@ -902,13 +1018,15 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     };
 
     const float roomD = (roomIdx == 0) ? 12.5f : ((roomIdx == 1) ? 8.5f : 20.0f);
-    const int rawSoloIdx = processor.getSoloStand();
-    const int effectiveSolo = (modeIdx == 0 && rawSoloIdx == 0) ? -1 : rawSoloIdx;
+    std::uint8_t effectiveMask = processor.getSoloMask();
+    if (modeIdx == 0) effectiveMask &= static_cast<std::uint8_t> (~0x01u);
+    const bool anySolo = (effectiveMask != 0);
 
     for (int idx : order)
     {
-        const float gain = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Gain")->load();
-        const bool mutedBySolo   = (effectiveSolo >= 0 && effectiveSolo != idx);
+        const auto uIdx  = static_cast<size_t> (idx);
+        const float gain = loadP (pMicGain[uIdx]);
+        const bool mutedBySolo   = anySolo && (((effectiveMask >> idx) & 0x01u) == 0);
         const bool mutedByReverb = (modeIdx == 0 && idx == 0);
 
         if (gain <= 0.005f || mutedBySolo || mutedByReverb)
@@ -920,10 +1038,10 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         const float headX = base.x;
         const float headY = base.y - vh * 0.84f;
 
-        const float my    = apvts.getRawParameterValue ("mic" + juce::String (idx + 1) + "Y")->load();
+        const float my    = loadP (pMicY[uIdx]);
         const float distM = juce::jmap (my, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
         const float alpha = stageAlpha;
-        const auto col    = cols[static_cast<size_t> (idx)];
+        const auto col    = cols[uIdx];
         const bool active = (idx == selectedStand || idx == hoveredStand) && roomIsOn;
 
         const float haloRx = (active ? 24.0f : 18.0f) * sc;
@@ -975,7 +1093,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
             g.setOpacity (1.0f);
         }
 
-        juce::String tag = juce::String (idx + 1) + ":" + baseNames[static_cast<size_t> (idx)];
+        juce::String tag = juce::String (idx + 1) + ":" + baseNames[uIdx];
         if (idx == 0) tag += (mainStereo ? " X-Y" : " MONO");
         tag += " " + juce::String (distM, 1) + "m";
 
@@ -991,9 +1109,9 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     if (roomIsOn)
     {
         const int hudStand = (modeIdx == 0 && selectedStand == 0) ? 1 : selectedStand;
-        const juce::String selPfx = "mic" + juce::String (hudStand + 1);
-        const float selX = apvts.getRawParameterValue (selPfx + "X")->load();
-        const float selY = apvts.getRawParameterValue (selPfx + "Y")->load();
+        const auto uHud = static_cast<size_t> (hudStand);
+        const float selX = loadP (pMicX[uHud]);
+        const float selY = loadP (pMicY[uHud]);
         const float selDist = juce::jmap (selY, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
 
         juce::String panStr = "CENTER (0.00)";
@@ -1003,11 +1121,11 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         juce::Rectangle<float> hud (area.getRight() - 190.0f, area.getBottom() - 42.0f, 182.0f, 35.0f);
         g.setColour (juce::Colour (0xff120d09).withAlpha (0.88f));
         g.fillRoundedRectangle (hud, 4.0f);
-        g.setColour (cols[static_cast<size_t> (hudStand)].withAlpha (0.85f));
+        g.setColour (cols[uHud].withAlpha (0.85f));
         g.drawRoundedRectangle (hud, 4.0f, 1.0f);
 
         g.setFont (juce::Font (juce::FontOptions (8.6f).withStyle ("Bold")));
-        g.drawText ("SELECTED: " + juce::String (hudStand + 1) + ":" + baseNames[static_cast<size_t> (hudStand)],
+        g.drawText ("SELECTED: " + juce::String (hudStand + 1) + ":" + baseNames[uHud],
                     hud.reduced (7.0f, 3.0f).removeFromTop (14.0f), juce::Justification::centredLeft);
         g.setColour (juce::Colour (0xffe8dcc6));
         g.drawText ("DIST: " + juce::String (selDist, 1) + "m  |  PAN: " + panStr,
@@ -1118,7 +1236,7 @@ void Studio4MicStagePad::mouseUp (const juce::MouseEvent& e)
 
 void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area)
 {
-    const int roomIdx = std::clamp (static_cast<int> (apvts.getRawParameterValue ("room")->load()), 0, 2);
+    const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
     const float yTopRatio = (roomIdx == 2) ? 0.65f : 0.75f;
     const float yBotPad   = (roomIdx == 2) ? 12.0f : 14.0f;
     const float backHalfW = (roomIdx == 2) ? 0.18f : 0.30f;
@@ -1153,8 +1271,11 @@ void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p)
 {
+    setOpaque (true);
     setLookAndFeel (&rusticLAF);
     setSize (1260, 790);
+
+    pMode = audioProcessor.apvts.getRawParameterValue ("mode");
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -1220,13 +1341,24 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     };
     addAndMakeVisible (expandStageBtn);
 
+    // Solo Multiple + Solo al unisono cuando LINK 3+4 esta activo
     auto setupSolo = [this] (juce::TextButton& b, int idx)
     {
         b.setClickingTogglesState (true);
         b.onClick = [this, idx]
         {
-            const int current = audioProcessor.getSoloStand();
-            audioProcessor.setSoloStand (current == idx ? -1 : idx);
+            std::uint8_t mask = audioProcessor.getSoloMask();
+            if (link34Btn.getToggleState() && (idx == 2 || idx == 3))
+            {
+                const bool bothOn = ((mask & 0x0Cu) == 0x0Cu);
+                if (bothOn) mask = static_cast<std::uint8_t> (mask & ~0x0Cu);
+                else        mask = static_cast<std::uint8_t> (mask | 0x0Cu);
+            }
+            else
+            {
+                mask = static_cast<std::uint8_t> (mask ^ (1u << idx));
+            }
+            audioProcessor.setSoloMask (mask);
             updateSoloButtonsUI();
             roomPad.repaint();
         };
@@ -1441,8 +1573,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
     updateSoloButtonsUI();
-    updateModeVisuals (static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load()));
-    startTimerHz (15);
+    updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
+    startTimerHz (12);
 }
 
 BenBocazStudioProEditor::~BenBocazStudioProEditor()
@@ -1478,7 +1610,7 @@ void BenBocazStudioProEditor::timerCallback()
     if (hqState != lastHqBtnState)
         updateHqModeButtonText();
 
-    const int modeIdx = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("mode")->load());
+    const int modeIdx = pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1;
     if (modeIdx != lastModeIdx)
         updateModeVisuals (modeIdx);
 
@@ -1493,7 +1625,7 @@ void BenBocazStudioProEditor::timerCallback()
 void BenBocazStudioProEditor::updateHqModeButtonText()
 {
     lastHqBtnState = hqModeBtn.getToggleState();
-    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 4x HQ" : "TRACKING 0ms");
+    hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 2x HQ" : "TRACKING 0ms");
 }
 
 void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
@@ -1514,9 +1646,10 @@ void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
 
     if (isReverb)
     {
-        if (audioProcessor.getSoloStand() == 0)
+        const auto m = audioProcessor.getSoloMask();
+        if ((m & 0x01u) != 0)
         {
-            audioProcessor.setSoloStand (-1);
+            audioProcessor.setSoloMask (static_cast<std::uint8_t> (m & ~0x01u));
             updateSoloButtonsUI();
         }
         if (roomPad.getSelectedStand() == 0)
@@ -1526,11 +1659,11 @@ void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
 
 void BenBocazStudioProEditor::updateSoloButtonsUI()
 {
-    const int s = audioProcessor.getSoloStand();
-    solo1Btn.setToggleState (s == 0, juce::dontSendNotification);
-    solo2Btn.setToggleState (s == 1, juce::dontSendNotification);
-    solo3Btn.setToggleState (s == 2, juce::dontSendNotification);
-    solo4Btn.setToggleState (s == 3, juce::dontSendNotification);
+    const auto mask = audioProcessor.getSoloMask();
+    solo1Btn.setToggleState ((mask & 0x01u) != 0, juce::dontSendNotification);
+    solo2Btn.setToggleState ((mask & 0x02u) != 0, juce::dontSendNotification);
+    solo3Btn.setToggleState ((mask & 0x04u) != 0, juce::dontSendNotification);
+    solo4Btn.setToggleState ((mask & 0x08u) != 0, juce::dontSendNotification);
 }
 
 void BenBocazStudioProEditor::updateSelectedStandButtonsUI (int selIdx)
@@ -1562,7 +1695,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         setParam ("mic4X", x4); setParam ("mic4Y", y4); setParam ("mic4Gain", g4);
     };
 
-    audioProcessor.setSoloStand (-1);
+    audioProcessor.setSoloMask (0);
     updateSoloButtonsUI();
     setParam ("vocalModOn", 0.0f);
     setParam ("vocalInGain", 0.0f);
@@ -1605,7 +1738,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("roomAirTail", 0.42f);
             setMics (0.0f, 0.16f, 1.0f, -0.30f, 0.48f, 0.28f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 85.0f); setParam ("eqHigh", 2.2f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 85.0f); setParam ("eqHigh", 2.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 1.0f);
             break;
 
@@ -1635,7 +1768,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("roomAirTail", 0.25f);
             setMics (0.0f, 0.12f, 1.05f, -0.22f, 0.42f, 0.18f, -0.45f, 0.70f, 0.0f, 0.45f, 0.70f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 18.0f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.10f); setParam ("eqHpf", 95.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 95.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
             break;
 
@@ -1737,7 +1870,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("pairSpread", 1.35f); setParam ("roomAirTail", 0.68f);
             setMics (0.0f, 0.18f, 0.72f, 0.0f, 0.52f, 0.42f, -0.92f, 0.68f, 0.68f, 0.92f, 0.86f, 0.68f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberWidth", 1.35f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.12f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 

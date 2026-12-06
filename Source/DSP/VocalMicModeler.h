@@ -136,8 +136,8 @@ public:
         const int numSamples = buffer.getNumSamples();
         if (numCh <= 0 || numSamples <= 0) return;
 
-        const float inTarget  = juce::Decibels::decibelsToGain (inputDb);
-        const float outTarget = juce::Decibels::decibelsToGain (outputDb);
+        const float inTarget  = AnalogDspFast::fastDbToGain (inputDb);
+        const float outTarget = AnalogDspFast::fastDbToGain (outputDb);
 
         if (! wasEnabled)
         {
@@ -173,7 +173,8 @@ public:
         }
 
         const int activeCh = isDualMono ? 1 : numCh;
-        const bool needsGainSmooth = smInGain.isSmoothing() || smOutGain.isSmoothing();
+        const bool smoothIn  = smInGain.isSmoothing();
+        const bool smoothOut = smOutGain.isSmoothing();
 
         const float harshMaxDuck = (targetIdx == 1) ? 0.32f : 0.24f;
         const float sibMaxDuck   = (targetIdx == 0) ? 0.42f : 0.34f;
@@ -198,6 +199,30 @@ public:
             auto localInSmooth  = savedInSmooth;
             auto localOutSmooth = savedOutSmooth;
 
+            // 1. Ganancia de entrada (auto-vectorizable si no esta suavizando)
+            if (smoothIn)
+            {
+                for (int i = 0; i < numSamples; ++i)
+                    data[i] *= localInSmooth.getNextValue();
+            }
+            else if (std::abs (inTarget - 1.0f) > 1.0e-5f)
+            {
+                for (int i = 0; i < numSamples; ++i)
+                    data[i] *= inTarget;
+            }
+
+            // 2. Curvas lineales de emulacion (8 biquads en registros CPU por bloques)
+            invLow.processChannelBlock  (ch, data, numSamples);
+            invMid1.processChannelBlock (ch, data, numSamples);
+            invMid2.processChannelBlock (ch, data, numSamples);
+            invHigh.processChannelBlock (ch, data, numSamples);
+
+            tgtLow.processChannelBlock  (ch, data, numSamples);
+            tgtMid1.processChannelBlock (ch, data, numSamples);
+            tgtMid2.processChannelBlock (ch, data, numSamples);
+            tgtHigh.processChannelBlock (ch, data, numSamples);
+
+            // 3. Etapa dinamica + tubo + de-harsh + de-esser + DC en registros locales
             float lCapEnv       = capEnv[c];
             float lTransFastEnv = transFastEnv[c];
             float lTransSlowEnv = transSlowEnv[c];
@@ -206,26 +231,19 @@ public:
             float lDcIn         = dcIn[c];
             float lDcOut        = dcOut[c];
 
+            const float lEnvAtk = envAtkCoeff, lEnvRel = envRelCoeff;
+            const float lTrFast = transFastCoeff, lTrSlow = transSlowCoeff;
+            const float lHarAtk = harshAtkCoeff, lHarRel = harshRelCoeff;
+            const float lSibAtk = sibAtkCoeff, lSibRel = sibRelCoeff;
+            const float lDcC    = dcCoeff;
+
             for (int i = 0; i < numSamples; ++i)
             {
-                const float inG  = needsGainSmooth ? localInSmooth.getNextValue()  : inTarget;
-                const float outG = needsGainSmooth ? localOutSmooth.getNextValue() : outTarget;
-
-                float x = data[i] * inG;
-
-                x = invLow.processSample  (ch, x);
-                x = invMid1.processSample (ch, x);
-                x = invMid2.processSample (ch, x);
-                x = invHigh.processSample (ch, x);
-
-                x = tgtLow.processSample  (ch, x);
-                x = tgtMid1.processSample (ch, x);
-                x = tgtMid2.processSample (ch, x);
-                x = tgtHigh.processSample (ch, x);
+                float x = data[i];
 
                 const float tSig = std::abs (transDetectHp.processSample (ch, x));
-                lTransFastEnv += transFastCoeff * (tSig - lTransFastEnv);
-                lTransSlowEnv += transSlowCoeff * (tSig - lTransSlowEnv);
+                lTransFastEnv += lTrFast * (tSig - lTransFastEnv);
+                lTransSlowEnv += lTrSlow * (tSig - lTransSlowEnv);
                 const float transDelta = std::max (0.0f, lTransFastEnv - lTransSlowEnv);
 
                 if (boostTrans)
@@ -234,8 +252,7 @@ public:
                     x /= (1.0f + std::clamp (transDelta * transScale, 0.0f, 0.25f));
 
                 const float absX = std::abs (x);
-                const float cCoeff = (absX > lCapEnv) ? envAtkCoeff : envRelCoeff;
-                lCapEnv += cCoeff * (absX - lCapEnv);
+                lCapEnv += ((absX > lCapEnv) ? lEnvAtk : lEnvRel) * (absX - lCapEnv);
                 x /= (1.0f + lCapEnv * capFactor);
 
                 if (isTubeMic)
@@ -243,24 +260,23 @@ public:
 
                 const float harshBand = harshBp.processSample (ch, x);
                 const float absHarsh  = std::abs (harshBand);
-                const float hCoeff    = (absHarsh > lHarshEnv) ? harshAtkCoeff : harshRelCoeff;
-                lHarshEnv += hCoeff * (absHarsh - lHarshEnv);
+                lHarshEnv += ((absHarsh > lHarshEnv) ? lHarAtk : lHarRel) * (absHarsh - lHarshEnv);
 
                 const float harshOver = std::max (0.0f, lHarshEnv - (0.035f + lCapEnv * 0.28f));
                 x -= harshBand * std::clamp (harshOver * 2.2f, 0.0f, harshMaxDuck);
 
                 const float sibBand = sibDetectHp.processSample (ch, x);
                 const float absSib  = std::abs (sibBand);
-                const float sCoeff  = (absSib > lSibEnv) ? sibAtkCoeff : sibRelCoeff;
-                lSibEnv += sCoeff * (absSib - lSibEnv);
+                lSibEnv += ((absSib > lSibEnv) ? lSibAtk : lSibRel) * (absSib - lSibEnv);
 
                 const float sibOver = std::max (0.0f, lSibEnv - (0.025f + lCapEnv * 0.22f));
                 x -= sibBand * std::clamp (sibOver * 2.6f, 0.0f, sibMaxDuck);
 
-                const float dc = x - lDcIn + dcCoeff * lDcOut;
+                const float dc = x - lDcIn + lDcC * lDcOut;
                 lDcIn  = x;
                 lDcOut = dc;
 
+                const float outG = smoothOut ? localOutSmooth.getNextValue() : outTarget;
                 data[i] = dc * outG;
             }
 
@@ -323,10 +339,11 @@ private:
             z2[1] = z2[0];
         }
 
-        void setBypass() { b0 = 1.0f; b1 = b2 = a1 = a2 = 0.0f; }
+        void setBypass() { active = false; b0 = 1.0f; b1 = b2 = a1 = a2 = 0.0f; }
 
         void setHighPass (float freq, float q = 0.7071f)
         {
+            active = true;
             freq = std::clamp (freq, 18.0f, static_cast<float> (sr * 0.45));
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
             const float cosw = std::cos (w0);
@@ -337,6 +354,7 @@ private:
 
         void setBandPass (float freq, float q = 1.0f)
         {
+            active = true;
             freq = std::clamp (freq, 30.0f, static_cast<float> (sr * 0.45));
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
             const float cosw = std::cos (w0);
@@ -348,6 +366,7 @@ private:
         void setBell (float freq, float gainDb, float q = 1.0f)
         {
             if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+            active = true;
             freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.45));
             const float A = std::pow (10.0f, gainDb / 40.0f);
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
@@ -360,6 +379,7 @@ private:
         void setLowShelf (float freq, float gainDb, float q = 0.7071f)
         {
             if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+            active = true;
             freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.45));
             const float A = std::pow (10.0f, gainDb / 40.0f);
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
@@ -377,6 +397,7 @@ private:
         void setHighShelf (float freq, float gainDb, float q = 0.7071f)
         {
             if (std::abs (gainDb) < 0.01f) { setBypass(); return; }
+            active = true;
             freq = std::clamp (freq, 20.0f, static_cast<float> (sr * 0.45));
             const float A = std::pow (10.0f, gainDb / 40.0f);
             const float w0 = juce::MathConstants<float>::twoPi * freq / static_cast<float> (sr);
@@ -400,6 +421,26 @@ private:
             return y;
         }
 
+        inline void processChannelBlock (int ch, float* data, int numSamples) noexcept
+        {
+            if (! active) return;
+            const auto c = static_cast<size_t> (ch & 1);
+            const float lb0 = b0, lb1 = b1, lb2 = b2, la1 = a1, la2 = a2;
+            float lz1 = z1[c], lz2 = z2[c];
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float x = data[i];
+                const float y = lb0 * x + lz1;
+                lz1 = lb1 * x - la1 * y + lz2;
+                lz2 = lb2 * x - la2 * y;
+                data[i] = y;
+            }
+
+            z1[c] = lz1;
+            z2[c] = lz2;
+        }
+
     private:
         void setNormalized (float nb0, float nb1, float nb2, float na0, float na1, float na2)
         {
@@ -409,6 +450,7 @@ private:
         }
 
         double sr = 44100.0;
+        bool active = false;
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
         std::array<float, 2> z1 { 0.0f, 0.0f };
         std::array<float, 2> z2 { 0.0f, 0.0f };

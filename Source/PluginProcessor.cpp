@@ -208,13 +208,16 @@ void BenBocazStudioProProcessor::prepareToPlay (double sampleRate, int samplesPe
     vocalMicModeler.prepare (sampleRate);
     consoleChain.prepare (sampleRate, samplesPerBlock);
     acousticEngine.prepare (sampleRate, samplesPerBlock);
-    chamberScratch.setSize (2, std::max (1, samplesPerBlock));
-    dryTapBuffer.setSize   (2, std::max (1, samplesPerBlock));
+
+    // Pre-asignacion holgada para evitar realocaciones en el hilo de audio ante bloques variables de Logic
+    const int safeScratchSamples = std::max (4096, samplesPerBlock * 2);
+    chamberScratch.setSize (2, safeScratchSamples, false, false, true);
+    dryTapBuffer.setSize   (2, safeScratchSamples, false, false, true);
 
     smoothedInGain.reset (sampleRate, 0.020);
-    smoothedInGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pInputGain)));
+    smoothedInGain.setCurrentAndTargetValue (AnalogDspFast::fastDbToGain (loadParam (pInputGain)));
     smoothedOutGain.reset (sampleRate, 0.020);
-    smoothedOutGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (loadParam (pOutputGain)));
+    smoothedOutGain.setCurrentAndTargetValue (AnalogDspFast::fastDbToGain (loadParam (pOutputGain)));
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     lastHqMode = hqMode;
@@ -389,9 +392,10 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
-    const float targetInGain = juce::Decibels::decibelsToGain (loadParam (pInputGain));
+    const float targetInGain = AnalogDspFast::fastDbToGain (loadParam (pInputGain));
     smoothedInGain.setTargetValue (targetInGain);
-    smoothedInGain.applyGain (buffer, numSamples);
+    if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
+        smoothedInGain.applyGain (buffer, numSamples);
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
@@ -477,35 +481,68 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
-    const float targetOutGain = juce::Decibels::decibelsToGain (loadParam (pOutputGain));
+    const float targetOutGain = AnalogDspFast::fastDbToGain (loadParam (pOutputGain));
     smoothedOutGain.setTargetValue (targetOutGain);
-    smoothedOutGain.applyGain (buffer, numSamples);
+    if (smoothedOutGain.isSmoothing() || std::abs (targetOutGain - 1.0f) > 1.0e-5f)
+        smoothedOutGain.applyGain (buffer, numSamples);
 
-    // Techo de seguridad suave en el Master (100% transparente bajo -1.0 dBFS, ceiling en -0.3 dBFS)
+    // Techo de seguridad suave + medicion RMS fusionados en 1 sola pasada sobre la memoria
     constexpr float softThresh  = 0.89125f;
     constexpr float softCeiling = 0.96605f;
     constexpr float softHead    = softCeiling - softThresh;
     constexpr float invSoftHead = 1.0f / softHead;
 
     const int numCh = std::min (2, buffer.getNumChannels());
-    for (int ch = 0; ch < numCh; ++ch)
+    float sumSqL = 0.0f;
+    float sumSqR = 0.0f;
+
+    if (numCh == 2)
     {
-        auto* data = buffer.getWritePointer (ch);
+        auto* dataL = buffer.getWritePointer (0);
+        auto* dataR = buffer.getWritePointer (1);
         for (int i = 0; i < numSamples; ++i)
         {
-            const float x = data[i];
-            const float ax = std::abs (x);
-            if (ax > softThresh)
+            float xL = dataL[i];
+            const float axL = std::abs (xL);
+            if (axL > softThresh)
             {
-                const float shaped = softThresh + softHead * AnalogDspFast::fastTanh ((ax - softThresh) * invSoftHead);
-                data[i] = (x >= 0.0f) ? shaped : -shaped;
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axL - softThresh) * invSoftHead);
+                xL = (xL >= 0.0f) ? sh : -sh;
+                dataL[i] = xL;
             }
+            sumSqL += xL * xL;
+
+            float xR = dataR[i];
+            const float axR = std::abs (xR);
+            if (axR > softThresh)
+            {
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axR - softThresh) * invSoftHead);
+                xR = (xR >= 0.0f) ? sh : -sh;
+                dataR[i] = xR;
+            }
+            sumSqR += xR * xR;
+        }
+    }
+    else if (numCh == 1)
+    {
+        auto* dataL = buffer.getWritePointer (0);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float xL = dataL[i];
+            const float axL = std::abs (xL);
+            if (axL > softThresh)
+            {
+                const float sh = softThresh + softHead * AnalogDspFast::fastTanh ((axL - softThresh) * invSoftHead);
+                xL = (xL >= 0.0f) ? sh : -sh;
+                dataL[i] = xL;
+            }
+            sumSqL += xL * xL;
         }
     }
 
-    const float rms = 0.5f * (buffer.getRMSLevel (0, 0, numSamples)
-                            + (buffer.getNumChannels() > 1 ? buffer.getRMSLevel (1, 0, numSamples) : 0.0f));
-    outputVuDb.store (juce::Decibels::gainToDecibels (rms + 1e-6f), std::memory_order_relaxed);
+    const float invN = 1.0f / static_cast<float> (numSamples);
+    const float rms = 0.5f * (std::sqrt (sumSqL * invN) + std::sqrt (sumSqR * invN));
+    outputVuDb.store (AnalogDspFast::fastGainToDb (rms + 1e-6f), std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* BenBocazStudioProProcessor::createEditor()

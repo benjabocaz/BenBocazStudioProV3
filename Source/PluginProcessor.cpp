@@ -309,7 +309,7 @@ void BenBocazStudioProProcessor::processSourceVoicingStage (juce::AudioBuffer<fl
     cabVoicing.processBuffer (buffer);
 }
 
-void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn)
+void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buffer, int modeIdx, bool roomOn, juce::AudioBuffer<float>* mainTapOut)
 {
     if (! roomOn)
     {
@@ -341,7 +341,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.micY    = { loadParam (pMicY[0]), loadParam (pMicY[1]), loadParam (pMicY[2]), loadParam (pMicY[3]) };
     cfg.micGain = { loadParam (pMicGain[0]), loadParam (pMicGain[1]), loadParam (pMicGain[2]), loadParam (pMicGain[3]) };
 
-    acousticEngine.processMultiMicRoom (buffer, cfg);
+    acousticEngine.processMultiMicRoom (buffer, cfg, mainTapOut);
 }
 
 void BenBocazStudioProProcessor::processConsoleStage (juce::AudioBuffer<float>& buffer, bool hqMode)
@@ -424,37 +424,32 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         if (chamberActive && (dryTapBuffer.getNumChannels() < 2 || dryTapBuffer.getNumSamples() < numSamples))
             dryTapBuffer.setSize (2, numSamples, false, false, true);
 
-        float extraPreDelayMs = 0.0f;
-        const bool mainSoloOk = (mask == 0) || ((mask & 0x01u) != 0);
-        const bool mainActive = roomOn && (modeIdx == 1)
-                                && (loadParam (pMicGain[0]) > 0.005f)
-                                && mainSoloOk;
-        if (mainActive && ! phaseOk)
-        {
-            extraPreDelayMs += AcousticEngine::computeMainDirectDelayMs (
-                static_cast<int> (loadParam (pRoom)),
-                loadParam (pMicX[0]),
-                loadParam (pMicY[0]));
-        }
+        (void) phaseOk;
+        (void) mask;
+
+        // En modo Re-Mic con ROOM ON, Echo Chambers se alimenta del tap limpio de 1:MAIN
+        // (post-VocalMod/EQ/Comp/Drive + nivel/distancia/solo de 1:MAIN, sin barro de los atriles 2/3/4).
+        // En modo Reverb (100% Wet) o con ROOM OFF, toma el tap directo post-EQ/Comp.
+        const bool useMainTap = chamberActive && roomOn && (modeIdx == 1);
 
         if (order == 0 || order == 1)
         {
             processConsoleStage (buffer, hqMode);
             processSourceVoicingStage (buffer, roomOn);
 
-            if (chamberActive)
+            if (chamberActive && ! useMainTap)
             {
                 dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn);
-            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
+            processRoomStage (buffer, modeIdx, roomOn, useMainTap ? &dryTapBuffer : nullptr);
+            processChamberStage (dryTapBuffer, buffer, 0.0f);
         }
         else if (order == 2 || order == 3)
         {
             processSourceVoicingStage (buffer, roomOn);
-            processRoomStage (buffer, modeIdx, roomOn);
+            processRoomStage (buffer, modeIdx, roomOn, nullptr);
             processConsoleStage (buffer, hqMode);
 
             if (chamberActive)
@@ -469,14 +464,14 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         {
             processSourceVoicingStage (buffer, roomOn);
 
-            if (chamberActive)
+            if (chamberActive && ! useMainTap)
             {
                 dryTapBuffer.copyFrom (0, 0, buffer, 0, 0, numSamples);
                 dryTapBuffer.copyFrom (1, 0, buffer, 1, 0, numSamples);
             }
 
-            processRoomStage (buffer, modeIdx, roomOn);
-            processChamberStage (dryTapBuffer, buffer, extraPreDelayMs);
+            processRoomStage (buffer, modeIdx, roomOn, useMainTap ? &dryTapBuffer : nullptr);
+            processChamberStage (dryTapBuffer, buffer, 0.0f);
             processConsoleStage (buffer, hqMode);
         }
     }

@@ -246,7 +246,7 @@ private:
 };
 
 //==============================================================================
-// Supresor Dinamico Liviano de 2 Bandas (v2.8 — Bloques en registros CPU)
+// Supresor Dinamico Liviano de 2 Bandas (v2.8.1 — Bloques en registros CPU)
 // Controla suavemente: 1) Barro (~290 Hz) y 2) Aspereza (~3.6 kHz) solo en sala
 //==============================================================================
 class WetDynamicCleaner
@@ -801,7 +801,9 @@ public:
 
     juce::String getLoadedIRName() const { return loadedIRName; }
 
-    void processMultiMicRoom (juce::AudioBuffer<float>& buffer, const MultiMicRoomConfig& cfg)
+    void processMultiMicRoom (juce::AudioBuffer<float>& buffer,
+                              const MultiMicRoomConfig& cfg,
+                              juce::AudioBuffer<float>* mainTapOut = nullptr)
     {
         if (buffer.getNumChannels() < 2) return;
 
@@ -1021,8 +1023,11 @@ public:
             }
 
             const float dcFactor = distMeters[s] / std::max (1.0f, critDistM);
-            targetDirWeight[s] = 1.0f / (1.0f + dcFactor * (s == 0 ? 0.52f : 0.95f));
-            targetAmbWeight[s] = std::clamp (0.20f + (1.0f - targetDirWeight[s]) * 1.15f, 0.16f, 1.35f);
+            const float rawDirW  = 1.0f / (1.0f + dcFactor * (s == 0 ? 0.52f : 0.95f));
+            // Piso sutil (0.42) en ROOM PAIR y FAR L/R para que no se apaguen al fondo de Volcano (20m)
+            // sin inflar presets ahora que ya no existe targetSumNorm frenando las perillas
+            targetDirWeight[s] = (s == 0) ? rawDirW : std::max (0.42f, rawDirW);
+            targetAmbWeight[s] = std::clamp (0.20f + (1.0f - rawDirW) * 1.15f, 0.16f, 1.35f);
 
             const float distWallL = std::max (0.45f, (roomW * 0.5f) + mx);
             const float distWallR = std::max (0.45f, (roomW * 0.5f) - mx);
@@ -1041,7 +1046,9 @@ public:
             targetDelay[s] = cfg.phaseSafe ? 0.0f : ((distMeters[s] / speed) * fs);
         }
 
-        const float targetSumNorm = (totalGainSum > 1.15f) ? (1.0f / std::sqrt (totalGainSum * 0.86f)) : 1.0f;
+        // Suma aditiva pura de consola: subir ROOM PAIR o FAR L/R nunca baja la presencia de 1:MAIN!
+        (void) totalGainSum;
+        constexpr float targetSumNorm = 1.0f;
 
         if (sumW > 0.001f) { avgMx /= sumW; avgMy /= sumW; }
         else               { avgMx = 0.0f;  avgMy = roomD * 0.25f; }
@@ -1211,6 +1218,13 @@ public:
         const bool doDeMud         = cfg.deMudOn;
         const bool doParCrush      = cfg.roomParallelCrush && (cfg.roomParallelAmt > 0.001f);
         const int  srcMode         = cfg.sourceIdx;
+
+        const bool captureMainTap = (mainTapOut != nullptr)
+                                 && (cfg.modeIdx == 1)
+                                 && (mainTapOut->getNumChannels() >= 2)
+                                 && (mainTapOut->getNumSamples() >= numSamples);
+        float* mainTapL = captureMainTap ? mainTapOut->getWritePointer (0) : nullptr;
+        float* mainTapR = captureMainTap ? mainTapOut->getWritePointer (1) : nullptr;
 
         // Procesamiento en mini-bloques de 64 muestras (vive en L1 + cero ramas en cadenas EQ/Comp)
         constexpr int kChunk = 64;
@@ -1430,12 +1444,13 @@ public:
                     const float latScale = juce::jmap (yDist, 0.0f, 1.0f, 0.35f, 1.0f);
                     const float latL = (readFracPtr (erBufL, smWallDelayL[2]) * smWallGainL[2]
                                      + readFracPtr (erBufR, smWallDelayR[2]) * smWallGainR[2] * 0.55f) * latScale;
-                    float rL = latL + (erL * 0.76f + fdnL * 0.96f) * farAmbW;
+                    const float rL = latL + (erL * 0.76f + fdnL * 0.96f) * farAmbW;
+                    float capsuleL = dirMonoL * farDirW + rL;
 
+                    // En PHASE SAFE, directo + ambiente pasan por HPF y All-Pass para no robar presencia al MAIN
                     if (doPhaseSafe)
-                        rL = farLDecor2.processSample (farLDecor.processSample (airPhaseHpf.processSample (0, rL)));
+                        capsuleL = farLDecor2.processSample (farLDecor.processSample (airPhaseHpf.processSample (0, capsuleL)));
 
-                    const float capsuleL = dirMonoL * farDirW + rL;
                     aL += capsuleL * smPanL[2] * g;
                     aR += capsuleL * smPanR[2] * g;
                 }
@@ -1457,12 +1472,12 @@ public:
                     const float latScale = juce::jmap (yDist, 0.0f, 1.0f, 0.35f, 1.0f);
                     const float latR = (readFracPtr (erBufR, smWallDelayR[3]) * smWallGainR[3]
                                      + readFracPtr (erBufL, smWallDelayL[3]) * smWallGainL[3] * 0.55f) * latScale;
-                    float rR = latR + (erR * 0.76f + fdnR * 0.96f) * farAmbW;
+                    const float rR = latR + (erR * 0.76f + fdnR * 0.96f) * farAmbW;
+                    float capsuleR = dirMonoR * farDirW + rR;
 
                     if (doPhaseSafe)
-                        rR = farRDecor2.processSample (farRDecor.processSample (deccaPhaseHpf.processSample (1, rR)));
+                        capsuleR = farRDecor2.processSample (farRDecor.processSample (deccaPhaseHpf.processSample (1, capsuleR)));
 
-                    const float capsuleR = dirMonoR * farDirW + rR;
                     aL += capsuleR * smPanL[3] * g;
                     aR += capsuleR * smPanR[3] * g;
                 }
@@ -1509,20 +1524,50 @@ public:
                 if (doParCrush)
                     roomAmbComp.processStereoBlock (ambBufL, ambBufR, chunk, cfg.roomParallelAmt, dummyGr);
 
-                for (int k = 0; k < chunk; ++k)
+                if (captureMainTap)
                 {
-                    const float scale = normBuf[k];
-                    left[offset + k]  = (mainBufL[k] + ambBufL[k]) * scale;
-                    right[offset + k] = (mainBufR[k] + ambBufR[k]) * scale;
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float scale = normBuf[k];
+                        mainTapL[offset + k] = mainBufL[k] * scale;
+                        mainTapR[offset + k] = mainBufR[k] * scale;
+                        left[offset + k]     = (mainBufL[k] + ambBufL[k]) * scale;
+                        right[offset + k]    = (mainBufR[k] + ambBufR[k]) * scale;
+                    }
+                }
+                else
+                {
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float scale = normBuf[k];
+                        left[offset + k]  = (mainBufL[k] + ambBufL[k]) * scale;
+                        right[offset + k] = (mainBufR[k] + ambBufR[k]) * scale;
+                    }
                 }
             }
             else
             {
-                for (int k = 0; k < chunk; ++k)
+                if (captureMainTap)
                 {
-                    const float scale = normBuf[k];
-                    left[offset + k]  = mainBufL[k] * scale;
-                    right[offset + k] = mainBufR[k] * scale;
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float scale = normBuf[k];
+                        const float oL = mainBufL[k] * scale;
+                        const float oR = mainBufR[k] * scale;
+                        mainTapL[offset + k] = oL;
+                        mainTapR[offset + k] = oR;
+                        left[offset + k]     = oL;
+                        right[offset + k]    = oR;
+                    }
+                }
+                else
+                {
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float scale = normBuf[k];
+                        left[offset + k]  = mainBufL[k] * scale;
+                        right[offset + k] = mainBufR[k] * scale;
+                    }
                 }
             }
         }

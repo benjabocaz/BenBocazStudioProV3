@@ -7,11 +7,16 @@
 #include <map>
 
 //==============================================================================
-// Cache compartido de imagenes en RAM (1 sola copia para todas las instancias)
+// Cache compartido de imagenes, perillas 2x, caratulas VU y fondo en RAM
+// (1 sola copia para todas las instancias; se libera 100% al cerrar editores)
 //==============================================================================
 struct SharedStudioAssets
 {
     SharedStudioAssets();
+
+    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
+    const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
+    const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
 
     juce::Image chassisImage;
     juce::Image logoImage;
@@ -20,11 +25,22 @@ struct SharedStudioAssets
     std::array<juce::Image, 7> sourceImgs;
     std::array<juce::Image, 4> micImgs;
     std::array<juce::Image, 2> farMicImgs;
+
+private:
+    std::map<int, juce::Image> knobCapCache;
+
+    juce::Image vuFaceOut, vuFaceGr;
+    int vuOutW = 0, vuOutH = 0;
+    int vuGrW  = 0, vuGrH  = 0;
+
+    juce::Image bgNormal, bgExpanded;
+    int bgNormW = 0, bgNormH = 0;
+    int bgExpW  = 0, bgExpH  = 0;
 };
 
 //==============================================================================
 // RusticStudioLookAndFeel (Perillas Vintage Baquelita + Bronce con reflejo conico
-// pre-renderizadas en cache Retina 2x para 0% costo de gradientes en GPU)
+// compartidas en RAM Retina 2x — 0% duplicacion de memoria y 0% costo GPU)
 //==============================================================================
 class RusticStudioLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -47,8 +63,7 @@ public:
                            bool isHighlighted, bool isDown) override;
 
 private:
-    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
-    std::map<int, juce::Image> knobCapCache;
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
 };
 
 class UserComboBox : public juce::ComboBox
@@ -63,6 +78,10 @@ public:
     }
 };
 
+//==============================================================================
+// AnalogVuMeter (Caratula 2x pre-renderizada compartida + pausa si esta oculto)
+// Solo dibuja la linea de la aguja en cada cuadro — minimo costo GPU
+//==============================================================================
 class AnalogVuMeter : public juce::Component, private juce::Timer
 {
 public:
@@ -75,6 +94,7 @@ public:
 private:
     void timerCallback() override;
     BenBocazStudioProProcessor& processor;
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
     float smoothedNeedle = 0.0f;
     float lastPaintedNeedle = -1.0f;
     bool showGR = false;
@@ -198,7 +218,6 @@ public:
 
 private:
     void timerCallback() override;
-    void rebuildBackgroundCache();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
@@ -218,11 +237,6 @@ private:
 
     // Puntero cacheado en editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
-
-    juce::Image cachedBgImage;
-    bool cachedBgExpanded = false;
-    int cachedBgW = 0;
-    int cachedBgH = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;

@@ -7,7 +7,7 @@
 #include <map>
 
 //==============================================================================
-// Cache compartido de imagenes, perillas 2x, caratulas VU y fondo en RAM
+// Cache compartido de imagenes, perillas 2x, caratulas VU, fondo y salas 2x en RAM
 // (1 sola copia para todas las instancias; se libera 100% al cerrar editores)
 //==============================================================================
 struct SharedStudioAssets
@@ -17,6 +17,7 @@ struct SharedStudioAssets
     const juce::Image& getOrCreateKnobCapCache (int diameterPx);
     const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
     const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
+    const juce::Image& getOrCreateStageRoomBg (int roomIdx, int wallsLive, int width, int height);
 
     juce::Image chassisImage;
     juce::Image logoImage;
@@ -36,6 +37,12 @@ private:
     juce::Image bgNormal, bgExpanded;
     int bgNormW = 0, bgNormH = 0;
     int bgExpW  = 0, bgExpH  = 0;
+
+    // 4 estados visuales de sala (Studio A, Studio B, Volcano Closed, Volcano Open)
+    // x 2 tamanos (Normal y Expand Stage) para cero thrashing si hay 2 ventanas distintas abiertas
+    std::array<juce::Image, 8> stageRoomCache;
+    std::array<int, 8> stageRoomW { 0, 0, 0, 0, 0, 0, 0, 0 };
+    std::array<int, 8> stageRoomH { 0, 0, 0, 0, 0, 0, 0, 0 };
 };
 
 //==============================================================================
@@ -100,6 +107,10 @@ private:
     bool showGR = false;
 };
 
+//==============================================================================
+// Studio4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa isShowing()
+// + Fondos de sala 2x compartidos en SharedStudioAssets)
+//==============================================================================
 class Studio4MicStagePad : public juce::Component, private juce::Timer
 {
 public:
@@ -186,12 +197,6 @@ private:
     std::atomic<float>* pPairSpread = nullptr;
     std::array<std::atomic<float>*, 4> pMicX {}, pMicY {}, pMicGain {};
 
-    juce::Image cachedRoomBg;
-    int cachedRoomIdx = -1;
-    int cachedWallsLive = -1;
-    int cachedBgW = 0;
-    int cachedBgH = 0;
-
     VisualSnapshot lastSnapshot;
     bool snapshotInitialized = false;
     bool snapToCenter = true;
@@ -235,8 +240,9 @@ private:
     AnalogVuMeter vuMeter;
     Studio4MicStagePad roomPad;
 
-    // Puntero cacheado en editor (cero busquedas de strings en timerCallback)
+    // Punteros cacheados en editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
+    std::atomic<float>* pSource = nullptr;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;

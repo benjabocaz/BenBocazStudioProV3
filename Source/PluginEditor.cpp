@@ -893,10 +893,10 @@ juce::Point<float> Studio4MicStagePad::getStandBasePos (int idx, juce::Rectangle
     const float my = loadP (pMicY[i]);
     const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
 
-    const float yTopRatio = (roomIdx == 2) ? 0.65f : 0.75f;
-    const float yBotPad   = (roomIdx == 2) ? 12.0f : 14.0f;
-    const float backHalfW = (roomIdx == 2) ? 0.18f : 0.30f;
-    const float frontHalfW = 0.43f;
+    const float yTopRatio  = (roomIdx == 2) ? 0.65f : 0.75f;
+    const float yBotPad    = (roomIdx == 2) ? 12.0f : 14.0f;
+    const float backHalfW  = (roomIdx == 2) ? 0.18f : ((roomIdx == 1) ? 0.19f : 0.30f);
+    const float frontHalfW = (roomIdx == 1) ? 0.30f : 0.43f;
 
     const float yTop  = area.getY() + area.getHeight() * yTopRatio;
     const float yBot  = area.getBottom() - yBotPad;
@@ -1225,7 +1225,6 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         juce::Colour (0xfff5ebd6)
     };
 
-    const float roomD = (roomIdx == 0) ? 12.5f : ((roomIdx == 1) ? 8.5f : 20.0f);
     std::uint8_t effectiveMask = processor.getSoloMask();
     if (modeIdx == 0) effectiveMask &= static_cast<std::uint8_t> (~0x01u);
     const bool anySolo = (effectiveMask != 0);
@@ -1246,8 +1245,9 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         const float headX = base.x;
         const float headY = base.y - vh * 0.84f;
 
+        const float mx    = loadP (pMicX[uIdx]);
         const float my    = loadP (pMicY[uIdx]);
-        const float distM = juce::jmap (my, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
+        const float distM = AcousticEngine::computeStandDistanceMeters (roomIdx, mx, my);
         const float alpha = stageAlpha;
         const auto col    = cols[uIdx];
         const bool active = (idx == selectedStand || idx == hoveredStand) && roomIsOn;
@@ -1320,7 +1320,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         const auto uHud = static_cast<size_t> (hudStand);
         const float selX = loadP (pMicX[uHud]);
         const float selY = loadP (pMicY[uHud]);
-        const float selDist = juce::jmap (selY, 0.0f, 1.0f, 0.35f, roomD - 1.5f);
+        const float selDist = AcousticEngine::computeStandDistanceMeters (roomIdx, selX, selY);
 
         juce::String panStr = "CENTER (0.00)";
         if (selX < -0.02f) panStr = juce::String (std::abs (selX) * 100.0f, 0) + "% L";
@@ -1445,10 +1445,10 @@ void Studio4MicStagePad::mouseUp (const juce::MouseEvent& e)
 void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area)
 {
     const int roomIdx = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
-    const float yTopRatio = (roomIdx == 2) ? 0.65f : 0.75f;
-    const float yBotPad   = (roomIdx == 2) ? 12.0f : 14.0f;
-    const float backHalfW = (roomIdx == 2) ? 0.18f : 0.30f;
-    const float frontHalfW = 0.43f;
+    const float yTopRatio  = (roomIdx == 2) ? 0.65f : 0.75f;
+    const float yBotPad    = (roomIdx == 2) ? 12.0f : 14.0f;
+    const float backHalfW  = (roomIdx == 2) ? 0.18f : ((roomIdx == 1) ? 0.19f : 0.30f);
+    const float frontHalfW = (roomIdx == 1) ? 0.30f : 0.43f;
 
     const float yTop = area.getY() + area.getHeight() * yTopRatio;
     const float yBot = area.getBottom() - yBotPad;
@@ -1944,146 +1944,163 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     switch (idx)
     {
-        case 0:
+        case 0: // 01. Studio A - Lead Vocal Pro (LA-2A T4B + 350 Hz Clean + 2x Air + 3D ER)
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("roomAirTail", 0.42f);
-            setMics (0.0f, 0.16f, 1.0f, -0.30f, 0.48f, 0.28f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 26.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHpf", 85.0f); setParam ("eqHigh", 2.2f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 1.0f);
+            setParam ("pairSpread", 1.05f); setParam ("roomAirTail", 0.44f);
+            setMics (0.0f, 0.14f, 1.0f, -0.26f, 0.50f, 0.24f, -0.62f, 0.78f, 0.14f, 0.62f, 0.78f, 0.14f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 28.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.4f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.90f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 1:
+        case 1: // 02. Studio A - Drum Room Punch (3D Per-Stand Depth + 350 Hz Box Clean + Par Crush)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.30f);
-            setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.52f, 0.55f, -0.72f, 0.80f, 0.42f, 0.72f, 0.80f, 0.42f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.34f);
+            setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.52f, 0.48f, -0.74f, 0.82f, 0.38f, 0.74f, 0.82f, 0.38f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f); setParam ("eqLow", 2.5f); setParam ("eqMid", 1.5f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.42f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
             break;
 
-        case 2:
+        case 2: // 03. Studio A - Live Ensemble (Neve 1073 + 16 kHz 2x Air + Mastering Tube)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.50f);
-            setMics (0.0f, 0.28f, 0.92f, 0.0f, 0.56f, 0.48f, -0.65f, 0.82f, 0.35f, 0.65f, 0.82f, 0.35f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.76f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.18f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -14.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.10f); setParam ("roomAirTail", 0.52f);
+            setMics (0.0f, 0.26f, 0.92f, 0.0f, 0.58f, 0.44f, -0.68f, 0.84f, 0.32f, 0.68f, 0.84f, 0.32f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.76f); setParam ("chamberPreDelay", 24.0f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.16f);
+            setParam ("eqHpf", 40.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -14.5f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 3:
+        case 3: // 04. Studio B - Intimate Dry Vocal (LA-2A T4B + Canyon Tight + 350 Hz Scoop)
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomAirTail", 0.25f);
-            setMics (0.0f, 0.12f, 1.05f, -0.22f, 0.42f, 0.18f, -0.45f, 0.70f, 0.0f, 0.45f, 0.70f, 0.0f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.52f); setParam ("chamberPreDelay", 18.0f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 95.0f); setParam ("eqHigh", 1.8f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
+            setParam ("roomAirTail", 0.28f);
+            setMics (0.0f, 0.10f, 1.02f, -0.22f, 0.44f, 0.18f, -0.52f, 0.72f, 0.0f, 0.52f, 0.72f, 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.13f); setParam ("chamberDecay", 0.50f); setParam ("chamberPreDelay", 18.0f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 4:
+        case 4: // 05. Studio B - Tight Drum Booth (Canyon Tight 70s Punch + 350 Hz Clean)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.22f);
-            setMics (0.0f, 0.18f, 1.0f, 0.0f, 0.44f, 0.45f, -0.52f, 0.72f, 0.25f, 0.52f, 0.72f, 0.25f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.24f);
+            setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.46f, 0.40f, -0.56f, 0.74f, 0.24f, 0.56f, 0.74f, 0.24f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.32f); setParam ("eqLow", 2.0f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -22.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.35f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.34f);
             break;
 
-        case 5:
+        case 5: // 06. Studio B - NS-10 Swedien Re-Mic (Canyon Live + SSL 4000E Clean)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.35f);
-            setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.50f, 0.40f, -0.60f, 0.78f, 0.28f, 0.60f, 0.78f, 0.28f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
-            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.15f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.36f);
+            setMics (0.0f, 0.18f, 0.95f, 0.0f, 0.50f, 0.36f, -0.62f, 0.78f, 0.24f, 0.62f, 0.78f, 0.24f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.15f); setParam ("chamberDecay", 0.66f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.2f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.70f);
             break;
 
-        case 6:
+        case 6: // 07. Studio A - Altec 604 Re-Mic (Big Monitors + Neve + Mastering Tube)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.45f);
-            setMics (0.0f, 0.24f, 0.95f, 0.0f, 0.55f, 0.45f, -0.70f, 0.82f, 0.34f, 0.70f, 0.82f, 0.34f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.24f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.46f);
+            setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.56f, 0.40f, -0.70f, 0.84f, 0.30f, 0.70f, 0.84f, 0.30f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.74f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 7:
+        case 7: // 08. Volcano - Epic Arena Drums (20m 3D Depth + 0.42 Floor Calibrated)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.58f);
-            setMics (0.0f, 0.20f, 0.90f, 0.0f, 0.56f, 0.58f, -0.82f, 0.88f, 0.62f, 0.82f, 0.88f, 0.62f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.84f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f); setParam ("eqLow", 2.2f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -22.0f); setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.50f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.22f); setParam ("roomAirTail", 0.56f);
+            setMics (0.0f, 0.18f, 0.92f, 0.0f, 0.54f, 0.48f, -0.82f, 0.88f, 0.48f, 0.82f, 0.88f, 0.48f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.82f); setParam ("chamberPreDelay", 30.0f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.5f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.46f);
             break;
 
-        case 8:
+        case 8: // 09. Volcano - Cinematic Choir / Strings (16 kHz 2x Shimmer + Deep Chamber 5)
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.72f);
-            setMics (0.0f, 0.32f, 0.85f, 0.0f, 0.60f, 0.55f, -0.85f, 0.90f, 0.55f, 0.85f, 0.90f, 0.55f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.32f); setParam ("chamberDecay", 0.90f); setParam ("chamberPreDelay", 34.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f); setParam ("eqHigh", 2.0f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -12.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.72f);
+            setMics (0.0f, 0.30f, 0.86f, 0.0f, 0.62f, 0.46f, -0.86f, 0.90f, 0.46f, 0.86f, 0.90f, 0.46f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 36.0f); setParam ("chamberWidth", 1.25f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqHpf", 55.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -12.5f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 9:
+        case 9: // 10. Guitar Cab Mono - Vintage Crunch (Canyon Live + Neve 1.6 kHz Bite + De-Mud)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("roomAirTail", 0.30f);
-            setMics (0.08f, 0.14f, 1.05f, -0.35f, 0.48f, 0.32f, -0.58f, 0.74f, 0.18f, 0.58f, 0.74f, 0.18f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.58f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.38f); setParam ("eqMid", 1.8f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f);
+            setParam ("roomAirTail", 0.32f);
+            setMics (0.06f, 0.14f, 1.02f, -0.32f, 0.48f, 0.28f, -0.60f, 0.76f, 0.16f, 0.60f, 0.76f, 0.16f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.56f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.36f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.0f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.80f);
             break;
 
-        case 10:
+        case 10: // 11. Guitar Cab Stereo - Wide Shoegaze (350 Hz Clean + LA-2A T4B + Dense Chamber 8)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.62f);
-            setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.54f, 0.45f, -0.78f, 0.84f, 0.42f, 0.78f, 0.84f, 0.42f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.25f); setParam ("roomAirTail", 0.60f);
+            setMics (0.0f, 0.22f, 0.94f, 0.0f, 0.54f, 0.38f, -0.78f, 0.84f, 0.36f, 0.78f, 0.84f, 0.36f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.32f); setParam ("chamberDecay", 0.84f); setParam ("chamberWidth", 1.30f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 11:
+        case 11: // 12. Bass Amp - Warm Studio Low End (Pultec 60 Hz + 350 Hz Clean + LA-2A T4B)
             setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
             setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomAirTail", 0.18f);
-            setMics (0.0f, 0.15f, 1.05f, -0.25f, 0.45f, 0.22f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
+            setParam ("roomAirTail", 0.20f);
+            setMics (0.0f, 0.14f, 1.04f, -0.24f, 0.46f, 0.20f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
             setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.34f); setParam ("eqLow", 2.8f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compScFilter", 1.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.32f);
+            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.6f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -18.5f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 12:
+        case 12: // 13. Vocal Tight Doubler (Haas L/R + 350 Hz Clean + LA-2A T4B)
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
             setParam ("phaseAlign", 0.0f);
-            setParam ("roomAirTail", 0.48f);
-            setMics (0.0f, 0.12f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.58f, 0.78f, 0.62f, 0.58f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.45f); setParam ("chamberPreDelay", 16.0f);
-            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f); setParam ("eqHpf", 95.0f);
+            setParam ("roomAirTail", 0.44f);
+            setMics (0.0f, 0.10f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.46f, 0.78f, 0.62f, 0.46f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.44f); setParam ("chamberPreDelay", 16.0f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f);
+            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.5f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 13:
+        case 13: // 14. Chorus Wide Loose (3D Organic Room + 16 kHz 2x Air + LA-2A T4B)
             setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setParam ("phaseAlign", 0.0f);
-            setParam ("pairSpread", 1.35f); setParam ("roomAirTail", 0.68f);
-            setMics (0.0f, 0.18f, 0.72f, 0.0f, 0.52f, 0.42f, -0.92f, 0.68f, 0.68f, 0.92f, 0.86f, 0.68f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.72f); setParam ("chamberWidth", 1.35f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f); setParam ("eqHpf", 110.0f); setParam ("eqHigh", 2.0f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
+            setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.66f);
+            setMics (0.0f, 0.16f, 0.76f, 0.0f, 0.52f, 0.36f, -0.92f, 0.68f, 0.56f, 0.92f, 0.86f, 0.56f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.70f); setParam ("chamberWidth", 1.35f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
             break;
 
         default: break;

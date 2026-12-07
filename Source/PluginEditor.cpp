@@ -1624,7 +1624,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber" }, parRouteLbl, "PAR ROUTE");
 
     eqLowFreqBox.addItemList  ({ "60 Hz", "110 Hz", "220 Hz" }, 1);
-    eqMidFreqBox.addItemList  ({ "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz" }, 1);
+    eqMidFreqBox.addItemList  ({ "350 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz" }, 1);
     eqHighFreqBox.addItemList ({ "10 kHz", "12 kHz", "16 kHz" }, 1);
     addAndMakeVisible (eqLowFreqBox);
     addAndMakeVisible (eqMidFreqBox);
@@ -1933,7 +1933,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("eqOn", 1.0f);
     setParam ("eqHpf", 20.0f);
     setParam ("eqLowFreq", 1.0f);  setParam ("eqLow", 0.0f);
-    setParam ("eqMidFreq", 1.0f);  setParam ("eqMid", 0.0f);
+    setParam ("eqMidFreq", 2.0f);  setParam ("eqMid", 0.0f);
     setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 0.0f);
     setParam ("compOn", 1.0f);
     setParam ("compMix", 1.0f);

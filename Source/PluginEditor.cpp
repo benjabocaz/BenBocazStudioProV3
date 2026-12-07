@@ -113,7 +113,7 @@ namespace
 
 //==============================================================================
 // SharedStudioAssets (1 copia en RAM para todas las instancias abiertas:
-// assets, tapas de perillas 2x, caratulas VU 2x y chasis de fondo 2x)
+// assets, tapas de perillas 2x, caratulas VU 2x, chasis 2x y salas 2x)
 //==============================================================================
 SharedStudioAssets::SharedStudioAssets()
 {
@@ -516,6 +516,59 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
     cachedW = w;
     cachedH = h;
     return target;
+}
+
+const juce::Image& SharedStudioAssets::getOrCreateStageRoomBg (int roomIdx, int wallsLive, int width, int height)
+{
+    const int rIdx = std::clamp (roomIdx, 0, 2);
+    const int w = std::max (1, width);
+    const int h = std::max (1, height);
+
+    size_t visualIdx = 0;
+    if (rIdx == 1)      visualIdx = 1;
+    else if (rIdx == 2) visualIdx = (wallsLive != 0) ? 3 : 2;
+
+    // 0..3 = vista normal, 4..7 = vista expandida (evita thrashing si coexisten 2 ventanas)
+    const size_t slot = visualIdx + (w > 900 ? 4u : 0u);
+
+    if (stageRoomCache[slot].isValid() && stageRoomW[slot] == w && stageRoomH[slot] == h)
+        return stageRoomCache[slot];
+
+    juce::Image activeRoom;
+    if (rIdx == 2)
+    {
+        if (wallsLive != 0)
+            activeRoom = volcanoOpenImg.isValid() ? volcanoOpenImg : volcanoClosedImg;
+        else
+            activeRoom = volcanoClosedImg.isValid() ? volcanoClosedImg : volcanoOpenImg;
+    }
+    else if (rIdx == 1)
+    {
+        activeRoom = canyonImg.isValid() ? canyonImg : shangriLaImg;
+    }
+    else
+    {
+        activeRoom = shangriLaImg.isValid() ? shangriLaImg : canyonImg;
+    }
+
+    if (activeRoom.isValid())
+    {
+        constexpr int retinaScale = 2;
+        stageRoomCache[slot] = juce::Image (juce::Image::RGB, w * retinaScale, h * retinaScale, false);
+        juce::Graphics bgG (stageRoomCache[slot]);
+        bgG.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        bgG.drawImage (activeRoom,
+                       juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (w * retinaScale), static_cast<float> (h * retinaScale)),
+                       juce::RectanglePlacement::fillDestination);
+    }
+    else
+    {
+        stageRoomCache[slot] = {};
+    }
+
+    stageRoomW[slot] = w;
+    stageRoomH[slot] = h;
+    return stageRoomCache[slot];
 }
 
 //==============================================================================
@@ -1071,51 +1124,11 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
 
     const int targetW = std::max (1, static_cast<int> (std::round (area.getWidth())));
     const int targetH = std::max (1, static_cast<int> (std::round (area.getHeight())));
+    const auto& roomBgImg = assets->getOrCreateStageRoomBg (roomIdx, wallsLive, targetW, targetH);
 
-    if (! cachedRoomBg.isValid() || cachedRoomIdx != roomIdx || cachedWallsLive != wallsLive
-        || cachedBgW != targetW || cachedBgH != targetH)
+    if (roomBgImg.isValid())
     {
-        juce::Image activeRoom;
-        if (roomIdx == 2)
-        {
-            if (wallsLive != 0)
-                activeRoom = assets->volcanoOpenImg.isValid() ? assets->volcanoOpenImg : assets->volcanoClosedImg;
-            else
-                activeRoom = assets->volcanoClosedImg.isValid() ? assets->volcanoClosedImg : assets->volcanoOpenImg;
-        }
-        else if (roomIdx == 1)
-        {
-            activeRoom = assets->canyonImg.isValid() ? assets->canyonImg : assets->shangriLaImg;
-        }
-        else
-        {
-            activeRoom = assets->shangriLaImg.isValid() ? assets->shangriLaImg : assets->canyonImg;
-        }
-
-        if (activeRoom.isValid())
-        {
-            constexpr int retinaScale = 2;
-            cachedRoomBg = juce::Image (juce::Image::RGB, targetW * retinaScale, targetH * retinaScale, false);
-            juce::Graphics bgG (cachedRoomBg);
-            bgG.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            bgG.drawImage (activeRoom,
-                           juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (targetW * retinaScale), static_cast<float> (targetH * retinaScale)),
-                           juce::RectanglePlacement::fillDestination);
-        }
-        else
-        {
-            cachedRoomBg = {};
-        }
-
-        cachedRoomIdx   = roomIdx;
-        cachedWallsLive = wallsLive;
-        cachedBgW       = targetW;
-        cachedBgH       = targetH;
-    }
-
-    if (cachedRoomBg.isValid())
-    {
-        g.drawImage (cachedRoomBg, area, juce::RectanglePlacement::stretchToFit);
+        g.drawImage (roomBgImg, area, juce::RectanglePlacement::stretchToFit);
         const float dimAlpha = ! roomIsOn ? 0.72f : (wallsLive ? 0.08f : 0.30f);
         g.setColour (juce::Colour (0xff140e09).withAlpha (dimAlpha));
         g.fillRect (area);
@@ -1470,7 +1483,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setLookAndFeel (&rusticLAF);
     setSize (1260, 790);
 
-    pMode = audioProcessor.apvts.getRawParameterValue ("mode");
+    pMode   = audioProcessor.apvts.getRawParameterValue ("mode");
+    pSource = audioProcessor.apvts.getRawParameterValue ("source");
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -2075,7 +2089,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         default: break;
     }
 
-    const int finalSrc = static_cast<int> (audioProcessor.apvts.getRawParameterValue ("source")->load());
+    const int finalSrc = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
 }
 

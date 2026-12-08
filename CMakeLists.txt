@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ShangrilaStudios VERSION 2.9.0)
+project(ShangrilaStudios VERSION 2.10.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

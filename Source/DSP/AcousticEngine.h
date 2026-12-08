@@ -246,8 +246,9 @@ private:
 };
 
 //==============================================================================
-// Supresor Dinamico Liviano de 2 Bandas (v2.8.1 — Bloques en registros CPU)
-// Controla suavemente: 1) Barro (~290 Hz) y 2) Aspereza (~3.6 kHz) solo en sala
+// Supresor Dinamico Liviano de 3 Bandas (v2.10 — Bloques en registros CPU)
+// Controla suavemente: 1) Barro (~290 Hz), 2) Aspereza (~3.6 kHz) y
+// 3) Sibilancia (~6.8 kHz) exclusivamente en los microfonos de ambiente/sala
 //==============================================================================
 class WetDynamicCleaner
 {
@@ -259,36 +260,42 @@ public:
 
         mudBp.prepare (sr);   mudBp.setBandPass   (290.0f,  1.20f);
         harshBp.prepare (sr); harshBp.setBandPass (3600.0f, 1.30f);
+        sibBp.prepare (sr);   sibBp.setBandPass   (6800.0f, 1.35f);
 
-        atkCoeff = 1.0f - std::exp (-1.0f / (0.0040f * fs));
-        relCoeff = 1.0f - std::exp (-1.0f / (0.0550f * fs));
+        atkCoeff    = 1.0f - std::exp (-1.0f / (0.0040f * fs));
+        relCoeff    = 1.0f - std::exp (-1.0f / (0.0550f * fs));
+        sibAtkCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
+        sibRelCoeff = 1.0f - std::exp (-1.0f / (0.0360f * fs));
         reset();
     }
 
     void reset()
     {
-        mudBp.reset(); harshBp.reset();
+        mudBp.reset(); harshBp.reset(); sibBp.reset();
         refEnv = 0.0f;
         mudEnv.fill (0.0f);
         harshEnv.fill (0.0f);
+        sibEnv.fill (0.0f);
     }
 
     inline void processStereoBlock (float* wetL, float* wetR, const float* dryRefBuf, int numSamples) noexcept
     {
-        const float lAtk = atkCoeff;
-        const float lRel = relCoeff;
-        float lRef = refEnv;
-        float lMud0 = mudEnv[0], lMud1 = mudEnv[1];
+        const float lAtk  = atkCoeff,    lRel  = relCoeff;
+        const float lSAtk = sibAtkCoeff, lSRel = sibRelCoeff;
+        float lRef  = refEnv;
+        float lMud0 = mudEnv[0],   lMud1 = mudEnv[1];
         float lHar0 = harshEnv[0], lHar1 = harshEnv[1];
+        float lSib0 = sibEnv[0],   lSib1 = sibEnv[1];
 
         for (int i = 0; i < numSamples; ++i)
         {
             const float dryRefLevel = dryRefBuf[i];
             lRef += ((dryRefLevel > lRef) ? lAtk : lRel) * (dryRefLevel - lRef);
-            const float activeGate = std::clamp (lRef * 24.0f, 0.0f, 1.0f);
-            const float invRefNorm = 1.0f / (lRef + 0.035f);
+            const float activeGate  = std::clamp (lRef * 24.0f, 0.0f, 1.0f);
+            const float invRefNorm  = 1.0f / (lRef + 0.035f);
             const float mudThresh   = 0.005f + lRef * 0.22f;
-            const float harshThresh = 0.004f + lRef * 0.18f;
+            const float harshThresh = 0.004f + lRef * 0.17f;
+            const float sibThresh   = 0.003f + lRef * 0.12f;
 
             float wL = wetL[i];
             const float mudL = mudBp.processSample (0, wL);
@@ -300,6 +307,11 @@ public:
             const float absHarL = std::abs (harL);
             lHar0 += ((absHarL > lHar0) ? lAtk : lRel) * (absHarL - lHar0);
             wL -= harL * std::clamp (std::max (0.0f, lHar0 - harshThresh) * invRefNorm * 1.80f * activeGate, 0.0f, 0.30f);
+
+            const float sibL = sibBp.processSample (0, wL);
+            const float absSibL = std::abs (sibL);
+            lSib0 += ((absSibL > lSib0) ? lSAtk : lSRel) * (absSibL - lSib0);
+            wL -= sibL * std::clamp (std::max (0.0f, lSib0 - sibThresh) * invRefNorm * 2.25f * activeGate, 0.0f, 0.44f);
             wetL[i] = wL;
 
             float wR = wetR[i];
@@ -312,20 +324,28 @@ public:
             const float absHarR = std::abs (harR);
             lHar1 += ((absHarR > lHar1) ? lAtk : lRel) * (absHarR - lHar1);
             wR -= harR * std::clamp (std::max (0.0f, lHar1 - harshThresh) * invRefNorm * 1.80f * activeGate, 0.0f, 0.30f);
+
+            const float sibR = sibBp.processSample (1, wR);
+            const float absSibR = std::abs (sibR);
+            lSib1 += ((absSibR > lSib1) ? lSAtk : lSRel) * (absSibR - lSib1);
+            wR -= sibR * std::clamp (std::max (0.0f, lSib1 - sibThresh) * invRefNorm * 2.25f * activeGate, 0.0f, 0.44f);
             wetR[i] = wR;
         }
 
         refEnv = lRef;
         mudEnv[0] = lMud0; mudEnv[1] = lMud1;
         harshEnv[0] = lHar0; harshEnv[1] = lHar1;
+        sibEnv[0] = lSib0; sibEnv[1] = lSib1;
     }
 
 private:
-    StereoBiquad mudBp, harshBp;
+    StereoBiquad mudBp, harshBp, sibBp;
     float atkCoeff = 0.005f, relCoeff = 0.0004f;
+    float sibAtkCoeff = 0.012f, sibRelCoeff = 0.0006f;
     float refEnv = 0.0f;
     std::array<float, 2> mudEnv   { 0.0f, 0.0f };
     std::array<float, 2> harshEnv { 0.0f, 0.0f };
+    std::array<float, 2> sibEnv   { 0.0f, 0.0f };
 };
 
 //==============================================================================
@@ -821,39 +841,35 @@ public:
 
         if (cfg.sourceIdx != lastPhaseSrcIdx)
         {
+            // v2.10: 1:MAIN 100% fiel a la consola (sin EQ oculto mainMicVoice); solo fisica real de distancia y sala
+            mainMicVoice.setBypass();
             float pairCut = 120.0f, farCut = 160.0f;
             switch (std::clamp (cfg.sourceIdx, 0, 6))
             {
                 case 0:
                     pairCut = 155.0f; farCut = 210.0f;
-                    mainMicVoice.setHighShelf (10500.0f, 1.4f);
-                    ambMicVoice.setHighShelf  (9500.0f, -0.8f);
+                    ambMicVoice.setHighShelf (6800.0f, -1.6f);
                     break;
                 case 1:
                     pairCut = 95.0f; farCut = 130.0f;
-                    mainMicVoice.setPeak      (3200.0f, 0.8f, 0.9f);
-                    ambMicVoice.setHighShelf  (5800.0f, -3.2f);
+                    ambMicVoice.setHighShelf (5800.0f, -2.8f);
                     break;
                 case 2:
                     pairCut = 110.0f; farCut = 145.0f;
-                    mainMicVoice.setHighShelf (12000.0f, 1.2f);
-                    ambMicVoice.setHighShelf  (11000.0f, 1.0f);
+                    ambMicVoice.setBypass();
                     break;
                 case 3:
                     pairCut = 110.0f; farCut = 150.0f;
-                    mainMicVoice.setBypass();
                     ambMicVoice.setBypass();
                     break;
                 case 4:
                 case 5:
                     pairCut = 125.0f; farCut = 170.0f;
-                    mainMicVoice.setPeak      (2400.0f, 1.2f, 1.1f);
-                    ambMicVoice.setHighShelf  (6500.0f, -2.0f);
+                    ambMicVoice.setHighShelf (6500.0f, -1.8f);
                     break;
                 case 6:
                     pairCut = 165.0f; farCut = 220.0f;
-                    mainMicVoice.setLowShelf  (95.0f, 1.2f);
-                    ambMicVoice.setHighShelf  (5500.0f, -2.2f);
+                    ambMicVoice.setHighShelf (5500.0f, -2.0f);
                     break;
             }
             midPhaseHpf.setHighPass (pairCut, 0.7071f);
@@ -872,7 +888,8 @@ public:
 
         if (std::abs (airTail - lastAirTail) > 0.005f)
         {
-            roomAirTailShelf.setHighShelf (6500.0f, juce::jmap (airTail, 0.0f, 1.0f, -1.5f, 3.6f));
+            // Esquina en 8.5 kHz (por encima de sibilancia 6-7 kHz) para aire abierto sin filo chillon
+            roomAirTailShelf.setHighShelf (8500.0f, juce::jmap (airTail, 0.0f, 1.0f, -1.6f, 3.0f));
             lastAirTail = airTail;
         }
 

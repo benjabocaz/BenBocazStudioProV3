@@ -938,6 +938,15 @@ DualConcentricEqKnob::DualConcentricEqKnob (juce::AudioProcessorValueTreeState& 
     }
 }
 
+void DualConcentricEqKnob::setFreqLabels (const juce::StringArray& newLabels)
+{
+    if (freqLabels == newLabels) return;
+    freqLabels = newLabels;
+    const int maxIdx = std::max (0, freqLabels.size() - 1);
+    freqIdx = std::clamp (freqIdx, 0, maxIdx);
+    repaint();
+}
+
 juce::Point<float> DualConcentricEqKnob::getDialCentre() const noexcept
 {
     auto b = getLocalBounds().toFloat();
@@ -1079,7 +1088,8 @@ void DualConcentricEqKnob::paint (juce::Graphics& g)
     // 4. Lectura compacta inferior (ej. "+1.8 dB | 1.6k")
     const juce::String signStr = (gainDb > 0.04f ? "+" : "");
     const juce::String freqTxt = (freqIdx >= 0 && freqIdx < freqLabels.size()) ? freqLabels[freqIdx] : "";
-    const juce::String readout = signStr + juce::String (gainDb, 1) + " dB  |  " + freqTxt + (freqTxt.contains ("k") ? "Hz" : (" " + unitLabel));
+    const juce::String freqDisp = freqTxt.contains ("k") ? (freqTxt.replace ("k", " kHz")) : (freqTxt + " " + unitLabel);
+    const juce::String readout = signStr + juce::String (gainDb, 1) + " dB  |  " + freqDisp;
     g.setColour (juce::Colour (0xffe0d1b8));
     g.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
     g.drawText (readout, readoutArea, juce::Justification::centred);
@@ -1876,12 +1886,7 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     if (sourceIdx == 3)
         srcLbl = (monitorIdx == 0 ? "MONITORS: ALTEC" : (monitorIdx == 1 ? "MONITORS: NS-10" : "MONITORS: JBL PA"));
 
-    g.setColour (juce::Colour (0xff120d09).withAlpha (0.86f * stageAlpha));
-    g.fillRoundedRectangle (srcFloorX - 70.0f, area.getY() + 28.0f, 140.0f, 15.5f, 3.5f);
-    g.setColour (juce::Colour (0xfff2e6d0).withAlpha (0.92f * stageAlpha));
-    g.drawRoundedRectangle (srcFloorX - 70.0f, area.getY() + 28.0f, 140.0f, 15.5f, 3.5f, 0.9f);
-    g.setFont (juce::Font (juce::FontOptions (8.5f).withStyle ("Bold")));
-    g.drawText (srcLbl, static_cast<int> (srcFloorX - 70), static_cast<int> (area.getY() + 28), 140, 16, juce::Justification::centred);
+
 
     if (linkAirDecca && roomIsOn)
     {
@@ -2024,6 +2029,18 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
                     hud.reduced (7.0f, 3.0f).removeFromBottom (14.0f), juce::Justification::centredLeft);
     }
 
+    // Opcion A: Etiqueta de Fuente en la esquina inferior izquierda (espejando el HUD SELECTED)
+    {
+        const juce::Rectangle<float> srcHud (area.getX() + 8.0f, area.getBottom() - 28.0f, 154.0f, 21.0f);
+        g.setColour (juce::Colour (0xff120d09).withAlpha (0.88f * stageAlpha));
+        g.fillRoundedRectangle (srcHud, 4.0f);
+        g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.82f * stageAlpha));
+        g.drawRoundedRectangle (srcHud, 4.0f, 1.0f);
+        g.setColour (juce::Colour (0xfff5ebd6).withAlpha (0.96f * stageAlpha));
+        g.setFont (juce::Font (juce::FontOptions (8.6f).withStyle ("Bold")));
+        g.drawText (srcLbl, srcHud.toNearestInt(), juce::Justification::centred);
+    }
+
     if (showTipsOverlay)
         drawTipsOverlay (g, area, sourceIdx);
 
@@ -2163,9 +2180,9 @@ void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p),
       eqHpfKnob      (p.apvts),
-      eqLowDualKnob  (p.apvts, "LOW",  "Hz",  "eqLow",  "eqLowFreq",  { "60", "110", "220" }),
-      eqMidDualKnob  (p.apvts, "MID",  "Hz",  "eqMid",  "eqMidFreq",  { "350", "700", "1.6k", "3.2k", "4.8k" }),
-      eqHighDualKnob (p.apvts, "HIGH", "kHz", "eqHigh", "eqHighFreq", { "10", "12", "16" })
+      eqLowDualKnob  (p.apvts, "LOW",  "Hz", "eqLow",  "eqLowFreq",  { "35", "60", "110", "220", "300" }),
+      eqMidDualKnob  (p.apvts, "MID",  "Hz", "eqMid",  "eqMidFreq",  { "360", "700", "1.6k", "3.2k", "4.8k" }),
+      eqHighDualKnob (p.apvts, "HIGH", "Hz", "eqHigh", "eqHighFreq", { "8k", "10k", "12k", "16k", "20k" })
 {
     setOpaque (true);
     setLookAndFeel (&rusticLAF);
@@ -2174,6 +2191,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     pMode     = audioProcessor.apvts.getRawParameterValue ("mode");
     pSource   = audioProcessor.apvts.getRawParameterValue ("source");
     pFanSpeed = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
+    pEqType   = audioProcessor.apvts.getRawParameterValue ("eqType");
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -2357,10 +2375,10 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (eqMidDualKnob);
     addAndMakeVisible (eqHighDualKnob);
 
-    setupKnob (vocalInSlider,    vocalInLbl,    "MIC IN");
-    setupKnob (vocalOutSlider,   vocalOutLbl,   "MIC OUT");
-    setupKnob (inGainSlider,     inGainLbl,     "INPUT");
-    setupKnob (driveSlider,      driveLbl,      "TUBE DRIVE");
+    setupKnob (vocalInSlider,    vocalInLbl,    "MIC IN",     StudioKnobStyle::VintageBrass, 360);
+    setupKnob (vocalOutSlider,   vocalOutLbl,   "MIC OUT",    StudioKnobStyle::VintageBrass, 360);
+    setupKnob (inGainSlider,     inGainLbl,     "INPUT",      StudioKnobStyle::VintageBrass, 360);
+    setupKnob (driveSlider,      driveLbl,      "TUBE DRIVE", StudioKnobStyle::VintageBrass, 360);
 
     setupStandKnob (mic1GainSlider, mic1SelBtn, "1: MAIN",      0);
     setupStandKnob (mic2GainSlider, mic2SelBtn, "2: ROOM PAIR", 1);
@@ -2411,21 +2429,21 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     mic3GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (2, 3, mic3GainSlider, mic4GainSlider); };
     mic4GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (3, 2, mic4GainSlider, mic3GainSlider); };
 
-    setupKnob (pairWidthSlider,  pairWidthLbl,  "PAIR WIDE",   StudioKnobStyle::VintageBrass,  260);
-    setupKnob (roomAttackSlider, roomAttackLbl, "ROOM ATTACK", StudioKnobStyle::VintageBrass,  280);
-    setupKnob (deccaWidthSlider, deccaWidthLbl, "AIR / TAIL",  StudioKnobStyle::VintageBrass,  260);
+    setupKnob (pairWidthSlider,  pairWidthLbl,  "PAIR WIDE",   StudioKnobStyle::VintageBrass,  350);
+    setupKnob (roomAttackSlider, roomAttackLbl, "ROOM ATTACK", StudioKnobStyle::VintageBrass,  350);
+    setupKnob (deccaWidthSlider, deccaWidthLbl, "AIR / TAIL",  StudioKnobStyle::VintageBrass,  350);
 
-    // Zona Echo Chambers: perillas Cobre Envejecido con peso suave (310 px)
-    setupKnob (chMixSlider,      chMixLbl,      "SEND",        StudioKnobStyle::ChamberCopper, 310);
-    setupKnob (chDecaySlider,    chDecayLbl,    "DECAY",       StudioKnobStyle::ChamberCopper, 310);
-    setupKnob (chPreSlider,      chPreLbl,      "PRE-DELAY",   StudioKnobStyle::ChamberCopper, 310);
-    setupKnob (chWidthSlider,    chWidthLbl,    "WIDTH",       StudioKnobStyle::ChamberCopper, 310);
+    // Zona Echo Chambers: perillas Cobre Envejecido con peso tactil analogo (360 px)
+    setupKnob (chMixSlider,      chMixLbl,      "SEND",        StudioKnobStyle::ChamberCopper, 360);
+    setupKnob (chDecaySlider,    chDecayLbl,    "DECAY",       StudioKnobStyle::ChamberCopper, 360);
+    setupKnob (chPreSlider,      chPreLbl,      "PRE-DELAY",   StudioKnobStyle::ChamberCopper, 360);
+    setupKnob (chWidthSlider,    chWidthLbl,    "WIDTH",       StudioKnobStyle::ChamberCopper, 360);
 
     // Zona Compresor: perillas Grafito Mate con peso analogico firme (400 px)
     setupKnob (compThreshSlider, compThreshLbl, "THRESHOLD",   StudioKnobStyle::CompGraphite,  400);
     setupKnob (compMixSlider,    compMixLbl,    "MIX",         StudioKnobStyle::CompGraphite,  400);
     setupKnob (parAmtSlider,     parAmtLbl,     "PAR BLEND",   StudioKnobStyle::CompGraphite,  380);
-    setupKnob (outGainSlider,    outGainLbl,    "OUTPUT",      StudioKnobStyle::VintageBrass,  300);
+    setupKnob (outGainSlider,    outGainLbl,    "OUTPUT",      StudioKnobStyle::VintageBrass,  360);
 
     auto& v = audioProcessor.apvts;
     phaseAlignAtt = std::make_unique<ButtonAtt> (v, "phaseAlign", phaseAlignBtn);
@@ -2505,6 +2523,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     updateSoloButtonsUI();
     updateFanButtonUI (pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0);
+    updateEqFreqLabelsForModel (pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     startTimerHz (12);
 }
@@ -2553,6 +2572,10 @@ void BenBocazStudioProEditor::timerCallback()
     if (fanIdx != lastFanSpeedIdx)
         updateFanButtonUI (fanIdx);
 
+    const int eqM = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
+    if (eqM != lastEqModelIdx)
+        updateEqFreqLabelsForModel (eqM);
+
     const auto curIrName = audioProcessor.getLoadedIRName();
     if (curIrName != lastIrName)
     {
@@ -2573,6 +2596,34 @@ void BenBocazStudioProEditor::updateFanButtonUI (int fanSpeedIdx)
     static constexpr std::array<const char*, 4> labels { "FAN: OFF", "FAN: SLOW", "FAN: MED", "FAN: FAST" };
     fanCycleBtn.setButtonText (labels[static_cast<size_t> (lastFanSpeedIdx)]);
     fanCycleBtn.setToggleState (lastFanSpeedIdx > 0, juce::dontSendNotification);
+}
+
+void BenBocazStudioProEditor::updateEqFreqLabelsForModel (int eqModelIdx)
+{
+    lastEqModelIdx = std::clamp (eqModelIdx, 0, 3);
+    switch (lastEqModelIdx)
+    {
+        case 0: // Neve 1073
+            eqLowDualKnob.setFreqLabels  ({ "35", "60", "110", "220", "300" });
+            eqMidDualKnob.setFreqLabels  ({ "360", "700", "1.6k", "3.2k", "4.8k" });
+            eqHighDualKnob.setFreqLabels ({ "8k", "10k", "12k", "16k", "20k" });
+            break;
+        case 1: // Pultec EQP-1A
+            eqLowDualKnob.setFreqLabels  ({ "20", "30", "60", "100", "160" });
+            eqMidDualKnob.setFreqLabels  ({ "200", "300", "500", "700", "1.5k" });
+            eqHighDualKnob.setFreqLabels ({ "3k", "5k", "8k", "12k", "16k" });
+            break;
+        case 2: // API 550A
+            eqLowDualKnob.setFreqLabels  ({ "50", "100", "200", "300", "400" });
+            eqMidDualKnob.setFreqLabels  ({ "400", "800", "1.5k", "3k", "5k" });
+            eqHighDualKnob.setFreqLabels ({ "5k", "7k", "10k", "12.5k", "15k" });
+            break;
+        default: // 3: SSL 4000E
+            eqLowDualKnob.setFreqLabels  ({ "40", "80", "140", "240", "400" });
+            eqMidDualKnob.setFreqLabels  ({ "350", "800", "1.8k", "3.5k", "6k" });
+            eqHighDualKnob.setFreqLabels ({ "6k", "9k", "12k", "15k", "18k" });
+            break;
+    }
 }
 
 void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
@@ -2677,9 +2728,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("eqTubeModel", 0.0f);
     setParam ("consoleDrive", 0.16f);
     setParam ("eqHpf", 20.0f);
-    setParam ("eqLowFreq", 1.0f);  setParam ("eqLow", 0.0f);
+    setParam ("eqLowFreq", 2.0f);  setParam ("eqLow", 0.0f);
     setParam ("eqMidFreq", 2.0f);  setParam ("eqMid", 0.0f);
-    setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 0.0f);
+    setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 0.0f);
     setParam ("compOn", 1.0f);
     setParam ("compType", 1.0f);
     setParam ("compThresh", -16.0f);
@@ -2700,7 +2751,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.14f, 1.0f, -0.26f, 0.50f, 0.24f, -0.62f, 0.78f, 0.14f, 0.62f, 0.78f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 28.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f);
-            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.4f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.4f);
             setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.90f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2710,7 +2761,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.10f, 1.02f, -0.22f, 0.44f, 0.18f, -0.52f, 0.72f, 0.0f, 0.52f, 0.72f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.13f); setParam ("chamberDecay", 0.50f); setParam ("chamberPreDelay", 18.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2721,7 +2772,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.14f, 1.0f, 0.0f, 0.48f, 0.22f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberPreDelay", 30.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.15f);
-            setParam ("eqHpf", 90.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqHpf", 90.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.5f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2732,7 +2783,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.10f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.46f, 0.78f, 0.62f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.44f); setParam ("chamberPreDelay", 16.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f);
-            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.5f);
+            setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.5f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2742,7 +2793,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.16f, 0.88f, 0.0f, 0.54f, 0.36f, -0.88f, 0.76f, 0.46f, 0.88f, 0.84f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.74f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
+            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.70f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2752,7 +2803,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.44f, 0.20f, -0.58f, 0.72f, 0.10f, 0.58f, 0.72f, 0.10f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.15f); setParam ("chamberPreDelay", 35.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 2.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.6f);
+            setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.6f);
             setParam ("compType", 0.0f); setParam ("compThresh", -26.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.28f);
             break;
@@ -2763,7 +2814,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.32f, 0.72f, 0.0f, 0.56f, 0.46f, -0.90f, 0.80f, 0.44f, 0.90f, 0.80f, 0.44f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberWidth", 1.35f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.12f);
-            setParam ("eqHpf", 160.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.4f);
+            setParam ("eqHpf", 160.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.4f);
             setParam ("compType", 1.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2772,7 +2823,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.12f, 1.04f, -0.25f, 0.42f, 0.24f, -0.50f, 0.65f, 0.0f, 0.50f, 0.65f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.48f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.54f);
-            setParam ("eqHpf", 220.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 3.4f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", -2.0f);
+            setParam ("eqHpf", 220.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 3.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", -2.0f);
             setParam ("compType", 0.0f); setParam ("compThresh", -25.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2785,7 +2836,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.22f, 0.94f, 0.0f, 0.54f, 0.42f, -0.72f, 0.80f, 0.30f, 0.72f, 0.80f, 0.30f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberPreDelay", 24.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
-            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.6f);
             setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.75f);
             break;
 
@@ -2795,7 +2846,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.28f, 0.84f, 0.0f, 0.58f, 0.52f, -0.82f, 0.84f, 0.44f, 0.82f, 0.84f, 0.44f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f);
-            setParam ("eqHpf", 55.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
+            setParam ("eqHpf", 55.0f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.0f);
             setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.60f);
             break;
 
@@ -2805,7 +2856,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.22f, 0.76f, 0.0f, 0.48f, 0.64f, -0.74f, 0.72f, 0.46f, 0.74f, 0.72f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.30f);
-            setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.6f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.2f);
+            setParam ("eqLowFreq", 3.0f); setParam ("eqLow", 1.6f); setParam ("eqMidFreq", 4.0f); setParam ("eqMid", 1.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.75f);
             break;
 
@@ -2815,7 +2866,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (-0.18f, 0.14f, 0.92f, 0.0f, 0.46f, 0.18f, -0.84f, 0.38f, 0.54f, 0.84f, 0.64f, 0.54f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberPreDelay", 20.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.20f);
-            setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 0.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.60f);
             break;
 
@@ -2825,7 +2876,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.12f, 0.86f, 0.14f, 0.22f, 0.68f, -0.45f, 0.28f, 0.36f, 0.45f, 0.34f, 0.36f);
             setParam ("chamberOn", 0.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqHpf", 90.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.5f);
+            setParam ("eqHpf", 90.0f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.5f);
             setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.65f);
             break;
 
@@ -2835,7 +2886,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.56f, 0.42f, -0.70f, 0.84f, 0.32f, 0.70f, 0.84f, 0.32f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.74f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
-            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2845,7 +2896,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.18f, 0.95f, 0.0f, 0.50f, 0.36f, -0.62f, 0.78f, 0.24f, 0.62f, 0.78f, 0.24f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.15f); setParam ("chamberDecay", 0.66f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.2f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.2f);
             setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.70f);
             break;
 
@@ -2855,7 +2906,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.26f, 0.88f, 0.0f, 0.62f, 0.50f, -0.86f, 0.88f, 0.48f, 0.86f, 0.88f, 0.48f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqHpf", 48.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
+            setParam ("eqHpf", 48.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.0f);
             setParam ("compType", 2.0f); setParam ("compThresh", -13.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2867,7 +2918,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("mainStereo", 0.0f); setParam ("pairSpread", 1.35f); setParam ("roomAttack", 0.20f); setParam ("roomAirTail", 0.34f);
             setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.46f, 0.36f, -0.78f, 0.72f, 0.26f, 0.78f, 0.72f, 0.26f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.4f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.2f);
+            setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 2.4f); setParam ("eqMidFreq", 4.0f); setParam ("eqMid", 1.2f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.75f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2875,7 +2926,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.22f);
             setMics (0.0f, 0.12f, 1.04f, -0.22f, 0.42f, 0.24f, -0.52f, 0.68f, 0.10f, 0.52f, 0.68f, 0.10f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.44f);
-            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 1.6f);
+            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 1.6f);
             setParam ("compType", 0.0f); setParam ("compThresh", -19.5f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2892,7 +2943,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.20f);
             setMics (0.0f, 0.14f, 1.04f, -0.24f, 0.46f, 0.20f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.32f);
-            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 3.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f);
+            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 3.2f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.6f);
             setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2920,7 +2971,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.36f, 0.14f, 1.02f, -0.32f, 0.48f, 0.28f, -0.60f, 0.76f, 0.14f, 0.60f, 0.76f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.56f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.32f);
-            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.0f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.0f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.75f);
             break;
 
@@ -2957,7 +3008,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("phaseAlign", 0.0f); setParam ("roomDeMud", 1.0f);
             setMics (0.0f, 0.12f, 0.94f, 0.18f, 0.24f, 0.74f, -0.50f, 0.60f, 0.0f, 0.50f, 0.60f, 0.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqHpf", 95.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("eqHpf", 95.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 0.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.75f);
             break;
 
@@ -2966,7 +3017,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("roomDeMud", 1.0f);
             setMics (0.0f, 0.10f, 0.90f, -0.18f, 0.22f, 0.62f, -0.68f, 0.42f, 0.34f, 0.68f, 0.48f, 0.34f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.18f);
-            setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.0f);
+            setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
             setParam ("compType", 0.0f); setParam ("compThresh", -20.0f);
             break;
 
@@ -2976,7 +3027,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.18f, 0.96f, 0.0f, 0.52f, 0.38f, -0.78f, 0.80f, 0.32f, 0.78f, 0.80f, 0.32f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2987,7 +3038,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.24f, 0.88f, 0.0f, 0.56f, 0.48f, -0.82f, 0.86f, 0.44f, 0.82f, 0.86f, 0.44f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -2999,7 +3050,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.34f);
             setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.52f, 0.48f, -0.74f, 0.82f, 0.38f, 0.74f, 0.82f, 0.38f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.4f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
             setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
             break;
@@ -3009,7 +3060,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.22f);
             setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.44f, 0.38f, -0.56f, 0.72f, 0.22f, 0.56f, 0.72f, 0.22f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.6f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
             setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.34f);
             break;
@@ -3020,7 +3071,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.18f, 0.92f, 0.0f, 0.54f, 0.48f, -0.82f, 0.88f, 0.50f, 0.82f, 0.88f, 0.50f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.82f); setParam ("chamberPreDelay", 30.0f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.5f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.5f);
             setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.48f);
             break;
@@ -3030,7 +3081,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("roomAirTail", 0.42f);
             setMics (0.0f, 0.24f, 0.92f, -0.18f, 0.46f, 0.34f, -0.58f, 0.42f, 0.46f, 0.82f, 0.72f, 0.44f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.2f);
+            setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.2f);
             setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -3084,7 +3135,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 1.0f);
             setParam ("chamberDecay", 0.78f); setParam ("chamberPreDelay", 32.0f); setParam ("chamberWidth", 1.15f);
             setParam ("eqOn", 1.0f); setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f);
-            setParam ("eqHpf", 280.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -3.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", -3.5f);
+            setParam ("eqHpf", 280.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -3.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", -3.5f);
             setParam ("compOn", 0.0f);
             break;
 
@@ -3095,6 +3146,8 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
     const int finalFan = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
     updateFanButtonUI (finalFan);
+    const int finalEq = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
+    updateEqFreqLabelsForModel (finalEq);
 }
 
 void BenBocazStudioProEditor::openIRFileChooser()
@@ -3143,6 +3196,8 @@ void BenBocazStudioProEditor::setupStandKnob (juce::Slider& slider, juce::TextBu
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 14);
     slider.setNumDecimalPlacesToDisplay (2);
+    slider.setMouseDragSensitivity (350);
+    slider.setVelocityBasedMode (false);
     slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe0d1b8));
     slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     slider.onDragStart = [this, standIdx] { roomPad.setSelectedStand (standIdx); };

@@ -5,16 +5,25 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <utility>
+
+enum class StudioKnobStyle : int
+{
+    VintageBrass  = 0,
+    CompGraphite  = 1,
+    ChamberCopper = 2,
+    EqInnerBrass  = 3
+};
 
 //==============================================================================
-// Cache compartido de imagenes, perillas 2x, caratulas VU, fondo y salas 2x en RAM
+// Cache compartido de imagenes, perillas 2x por zona, caratulas VU, fondo y salas 2x
 // (1 sola copia para todas las instancias; se libera 100% al cerrar editores)
 //==============================================================================
 struct SharedStudioAssets
 {
     SharedStudioAssets();
 
-    const juce::Image& getOrCreateKnobCapCache (int diameterPx);
+    const juce::Image& getOrCreateKnobCapCache (int diameterPx, StudioKnobStyle style = StudioKnobStyle::VintageBrass);
     const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
     const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
     const juce::Image& getOrCreateStageRoomBg (int roomIdx, int wallsLive, int width, int height);
@@ -28,7 +37,7 @@ struct SharedStudioAssets
     std::array<juce::Image, 2> farMicImgs;
 
 private:
-    std::map<int, juce::Image> knobCapCache;
+    std::map<std::pair<int, int>, juce::Image> knobCapCache;
 
     juce::Image vuFaceOut, vuFaceGr;
     int vuOutW = 0, vuOutH = 0;
@@ -46,8 +55,8 @@ private:
 };
 
 //==============================================================================
-// RusticStudioLookAndFeel (Perillas Vintage Baquelita + Bronce con reflejo conico
-// compartidas en RAM Retina 2x — 0% duplicacion de memoria y 0% costo GPU)
+// RusticStudioLookAndFeel (Perillas Vintage por Zona en RAM Retina 2x:
+// Bronce en Preamp/Stage/Master, Grafito en Compresor, Cobre en Chambers)
 //==============================================================================
 class RusticStudioLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -86,6 +95,113 @@ public:
 };
 
 //==============================================================================
+// AnalogHpfKnob (Perilla hardware HPF con serigrafia de frecuencias y peso tactil)
+//==============================================================================
+class AnalogHpfKnob : public juce::Component
+{
+public:
+    explicit AnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef);
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+
+private:
+    float valueToAngle (float hz) const noexcept;
+
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
+    std::unique_ptr<juce::ParameterAttachment> hpfAtt;
+    float currentHz = 20.0f;
+    float dragStartHz = 20.0f;
+    float dragStartY = 0.0f;
+    bool isDragging = false;
+    bool isHovered = false;
+};
+
+//==============================================================================
+// DualConcentricEqKnob (Perilla Concentrica Doble estilo Neve 1073 — 0 Menus!)
+// - Anillo exterior estriado: selector discreto de frecuencia con serigrafia
+// - Centro de bronce cepillado: ganancia (-12..+12 dB) con peso tactil (420 px)
+//==============================================================================
+class DualConcentricEqKnob : public juce::Component
+{
+public:
+    DualConcentricEqKnob (juce::AudioProcessorValueTreeState& apvtsRef,
+                          const juce::String& titleText,
+                          const juce::String& unitText,
+                          const juce::String& gainParamId,
+                          const juce::String& freqParamId,
+                          const juce::StringArray& freqLabelsList);
+
+    void paint (juce::Graphics& g) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    enum class DragTarget { None, InnerGain, OuterFreq };
+
+    juce::Point<float> getDialCentre() const noexcept;
+    float getOuterRadius() const noexcept;
+    float getInnerRadius() const noexcept;
+    float freqIndexToAngle (int idx) const noexcept;
+    int findClickedFreqLabel (juce::Point<float> pt) const noexcept;
+
+    juce::SharedResourcePointer<SharedStudioAssets> assets;
+    juce::String title, unitLabel;
+    juce::StringArray freqLabels;
+
+    std::unique_ptr<juce::ParameterAttachment> gainAtt;
+    std::unique_ptr<juce::ParameterAttachment> freqAtt;
+
+    float gainDb = 0.0f;
+    int freqIdx = 0;
+
+    DragTarget dragTarget = DragTarget::None;
+    DragTarget hoverTarget = DragTarget::None;
+    float dragStartY = 0.0f;
+    float dragStartX = 0.0f;
+    float dragStartGain = 0.0f;
+    int dragStartFreq = 0;
+};
+
+//==============================================================================
+// CeilingFanOverlay (Ventilador de Techo en Proyeccion 3D Eliptica Real)
+// Vive en un rectangulo diminuto en la viga del techo (~148x48 px):
+// < 0.3% GPU cuando gira, 0% GPU en OFF o ventana cerrada; clic directo cicla!
+//==============================================================================
+class CeilingFanOverlay : public juce::Component, private juce::Timer
+{
+public:
+    explicit CeilingFanOverlay (juce::AudioProcessorValueTreeState& apvtsRef);
+
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+
+    juce::AudioProcessorValueTreeState& apvts;
+    std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pRoomOn = nullptr;
+
+    float bladeAngle = 0.45f;
+    float visualHz = 0.0f;
+    bool hovered = false;
+};
+
+//==============================================================================
 // AnalogVuMeter (Caratula 2x pre-renderizada compartida + pausa si esta oculto)
 // Solo dibuja la linea de la aguja en cada cuadro — minimo costo GPU
 //==============================================================================
@@ -109,7 +225,7 @@ private:
 
 //==============================================================================
 // Studio4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa isShowing()
-// + Fondos de sala 2x compartidos en SharedStudioAssets)
+// + Fondos de sala 2x compartidos + Ventilador de techo 3D interactivo)
 //==============================================================================
 class Studio4MicStagePad : public juce::Component, private juce::Timer
 {
@@ -128,6 +244,7 @@ public:
     std::function<void (int)> onSelectedStandChanged;
 
     void paint (juce::Graphics& g) override;
+    void resized() override;
     void mouseMove (const juce::MouseEvent& e) override;
     void mouseExit (const juce::MouseEvent& e) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -184,6 +301,7 @@ private:
     BenBocazStudioProProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
     juce::SharedResourcePointer<SharedStudioAssets> assets;
+    CeilingFanOverlay fanOverlay;
 
     // Punteros cacheados (cero busquedas de strings en timerCallback/paint)
     std::atomic<float>* pRoomOn = nullptr;
@@ -228,9 +346,11 @@ private:
     void updateSoloButtonsUI();
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
+    void updateFanButtonUI (int fanSpeedIdx);
     void updateModeVisuals (int modeIdx);
     void endLinkedFarGesture();
-    void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text);
+    void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text,
+                    StudioKnobStyle style = StudioKnobStyle::VintageBrass, int dragSensitivityPx = 260);
     void setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx);
     void setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text);
 
@@ -243,6 +363,7 @@ private:
     // Punteros cacheados en editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
+    std::atomic<float>* pFanSpeed = nullptr;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
@@ -252,6 +373,7 @@ private:
     int sourceGraceTicks = 0;
     int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
+    int lastFanSpeedIdx = -1;
     bool lastHqBtnState = true;
     juce::String lastIrName;
 
@@ -270,6 +392,7 @@ private:
     juce::ToggleButton phaseAlignBtn { "PHASE SAFE" };
     juce::ToggleButton phaseInvBtn   { "POLARITY INV" };
     juce::ToggleButton vocalModBtn   { "VOCAL MIC MOD" };
+    juce::ToggleButton fanCycleBtn   { "FAN: OFF" };
     juce::ToggleButton roomDeMudBtn  { "DE-MUD" };
     juce::ToggleButton mainStereoBtn { "MAIN STEREO" };
     juce::ToggleButton roomOnBtn     { "ROOM ON" };
@@ -285,21 +408,25 @@ private:
 
     UserComboBox sourceBox;
     juce::ComboBox modeBox, chainBox, vocalSrcBox, vocalTgtBox, monitorBox, roomBox, wallsBox, eqTubeBox, chamberBox;
-    juce::ComboBox eqTypeBox, eqLowFreqBox, eqMidFreqBox, eqHighFreqBox, compBox, parRouteBox;
+    juce::ComboBox eqTypeBox, compBox, parRouteBox;
     juce::Label modeLbl, chainLbl, vocalSrcLbl, vocalTgtLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, eqTubeLbl, chamberLbl;
     juce::Label eqTypeLbl, compLbl, parRouteLbl;
 
+    // Hardware Analog EQ Controls (HPF + 3 Perillas Concentricas Dobles Neve 1073 — 0 Menus!)
+    AnalogHpfKnob eqHpfKnob;
+    DualConcentricEqKnob eqLowDualKnob;
+    DualConcentricEqKnob eqMidDualKnob;
+    DualConcentricEqKnob eqHighDualKnob;
+
     juce::Slider vocalInSlider, vocalOutSlider, inGainSlider, driveSlider;
     juce::Slider mic1GainSlider, mic2GainSlider, mic3GainSlider, mic4GainSlider;
-    juce::Slider pairWidthSlider, deccaWidthSlider;
+    juce::Slider pairWidthSlider, roomAttackSlider, deccaWidthSlider;
     juce::Slider chMixSlider, chDecaySlider, chPreSlider, chWidthSlider;
-    juce::Slider eqHpfSlider, eqLowSlider, eqMidSlider, eqHighSlider;
     juce::Slider compThreshSlider, compMixSlider, parAmtSlider, outGainSlider;
 
     juce::Label vocalInLbl, vocalOutLbl, inGainLbl, driveLbl;
-    juce::Label pairWidthLbl, deccaWidthLbl;
+    juce::Label pairWidthLbl, roomAttackLbl, deccaWidthLbl;
     juce::Label chMixLbl, chDecayLbl, chPreLbl, chWidthLbl;
-    juce::Label eqHpfLbl, eqLowLbl, eqMidLbl, eqHighLbl;
     juce::Label compThreshLbl, compMixLbl, parAmtLbl, outGainLbl;
 
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -309,12 +436,11 @@ private:
     std::unique_ptr<ButtonAtt> phaseAlignAtt, phaseInvAtt, hqModeAtt, vocalModAtt, roomDeMudAtt, mainStereoAtt, roomOnAtt, chamberOnAtt;
     std::unique_ptr<ButtonAtt> eqOnAtt, compOnAtt, compScLinkAtt, compScFiltAtt, parCompOnAtt;
     std::unique_ptr<ComboAtt>  modeAtt, chainAtt, vocalSrcAtt, vocalTgtAtt, sourceAtt, monitorAtt, roomAtt, wallsAtt, eqTubeAtt, chamberAtt;
-    std::unique_ptr<ComboAtt>  eqTypeAtt, eqLowFreqAtt, eqMidFreqAtt, eqHighFreqAtt, compAtt, parRouteAtt;
+    std::unique_ptr<ComboAtt>  eqTypeAtt, compAtt, parRouteAtt;
     std::unique_ptr<SliderAtt> vocalInAtt, vocalOutAtt, inGainAtt, driveAtt;
     std::unique_ptr<SliderAtt> mic1GainAtt, mic2GainAtt, mic3GainAtt, mic4GainAtt;
-    std::unique_ptr<SliderAtt> pairWidthAtt, deccaWidthAtt;
+    std::unique_ptr<SliderAtt> pairWidthAtt, roomAttackAtt, deccaWidthAtt;
     std::unique_ptr<SliderAtt> chMixAtt, chDecayAtt, chPreAtt, chWidthAtt;
-    std::unique_ptr<SliderAtt> eqHpfAtt, eqLowAtt, eqMidAtt, eqHighAtt;
     std::unique_ptr<SliderAtt> compThreshAtt, compMixAtt, parAmtAtt, outGainAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BenBocazStudioProEditor)

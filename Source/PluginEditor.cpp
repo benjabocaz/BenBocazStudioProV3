@@ -1206,7 +1206,6 @@ CeilingFanOverlay::CeilingFanOverlay (juce::AudioProcessorValueTreeState& apvtsR
     pFanSpeed = apvts.getRawParameterValue ("fanSpeed");
     pRoomOn   = apvts.getRawParameterValue ("roomOn");
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    setTooltip ("Ceiling Fan (Click to cycle OFF / SLOW / MED / FAST — Acoustic Doppler & Swirl on Mics 2-4)");
     startTimerHz (20);
 }
 
@@ -2300,13 +2299,13 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     fanCycleBtn.setClickingTogglesState (false);
     fanCycleBtn.onClick = [this]
     {
-        if (auto* p = audioProcessor.apvts.getParameter ("fanSpeed"))
+        if (auto* fanParam = audioProcessor.apvts.getParameter ("fanSpeed"))
         {
             const int cur  = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
             const int next = (cur + 1) % 4;
-            p->beginChangeGesture();
-            p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (next)));
-            p->endChangeGesture();
+            fanParam->beginChangeGesture();
+            fanParam->setValueNotifyingHost (fanParam->convertTo0to1 (static_cast<float> (next)));
+            fanParam->endChangeGesture();
             updateFanButtonUI (next);
         }
     };

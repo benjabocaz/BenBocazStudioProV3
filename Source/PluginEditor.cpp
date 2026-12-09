@@ -284,15 +284,21 @@ SharedStudioAssets::SharedStudioAssets()
                 shangriLaImg = fitImageToMax (img, 1400, 700);
             else if (resName.containsIgnoreCase ("chassis") || resName.containsIgnoreCase ("wood"))
                 chassisImage = fitImageToMax (img, 1600, 1000);
-            else if (resName.containsIgnoreCase ("frfr_guitar"))
-            {
-                auto s = fitImageToMax (img, 480, 480); prepareSmartSourceCutout (s); frfrGuitarImg = s;
-            }
-            else if (resName.containsIgnoreCase ("frfr_bass"))
+            else if (resName.containsIgnoreCase ("frfr") && resName.containsIgnoreCase ("bass"))
             {
                 auto s = fitImageToMax (img, 480, 480); prepareSmartSourceCutout (s); frfrBassImg = s;
             }
-            else if (resName.containsIgnoreCase ("line_mono") || resName.containsIgnoreCase ("line_direct"))
+            else if (resName.containsIgnoreCase ("frfr"))
+            {
+                auto s = fitImageToMax (img, 480, 480); prepareSmartSourceCutout (s); frfrGuitarImg = s;
+            }
+            else if ((resName.containsIgnoreCase ("line_mono")
+                      || resName.containsIgnoreCase ("line_direct")
+                      || resName.containsIgnoreCase ("source_line")
+                      || resName.containsIgnoreCase ("src_line")
+                      || resName.startsWithIgnoreCase ("line"))
+                     && ! resName.containsIgnoreCase ("linearray")
+                     && ! resName.containsIgnoreCase ("line_array"))
             {
                 auto s = fitImageToMax (img, 480, 360); prepareSmartSourceCutout (s); lineDirectImg = s;
             }
@@ -2084,10 +2090,12 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     const float srcFloorY = area.getY() + area.getHeight() * floorRatio;
     const float roomScale = isCanyon ? 0.88f : (isVolcano ? 0.68f : 1.04f);
 
-    g.setColour (juce::Colours::black.withAlpha (0.48f * stageAlpha));
-    g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
-
     const int clampedSrc = std::clamp (sourceIdx, 0, 8);
+    if (clampedSrc != 7 && clampedSrc != 8)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.48f * stageAlpha));
+        g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
+    }
     if (clampedSrc < 7)
     {
         const auto& srcImg = assets->sourceImgs[static_cast<size_t> (clampedSrc)];
@@ -2118,6 +2126,8 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
             const float drawH  = area.getHeight() * 0.13f * roomScale;
             const float aspect = static_cast<float> (assets->lineDirectImg.getWidth()) / std::max (1.0f, static_cast<float> (assets->lineDirectImg.getHeight()));
             const float drawW  = drawH * aspect;
+            g.setColour (juce::Colours::black.withAlpha (0.42f * stageAlpha));
+            g.fillEllipse (srcFloorX - drawW * 0.50f, srcFloorY - 3.0f, drawW, 9.0f);
             juce::Rectangle<float> dest (srcFloorX - drawW * 0.5f, srcFloorY - drawH + 4.0f, drawW, drawH);
             g.setOpacity (stageAlpha);
             g.drawImage (assets->lineDirectImg, dest, juce::RectanglePlacement::stretchToFit);
@@ -2125,6 +2135,8 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         }
         else
         {
+            g.setColour (juce::Colours::black.withAlpha (0.42f * stageAlpha));
+            g.fillEllipse (srcFloorX - 42.0f * roomScale, srcFloorY - 4.0f, 84.0f * roomScale, 11.0f);
             drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, 7, monitorIdx, mainStereo, roomScale, stageAlpha);
         }
     }
@@ -2138,25 +2150,30 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
             const float drawH  = area.getHeight() * (isBass15 ? 0.24f : 0.20f) * roomScale;
             const float aspect = static_cast<float> (frfrImg.getWidth()) / std::max (1.0f, static_cast<float> (frfrImg.getHeight()));
             const float drawW  = drawH * aspect;
-            g.setOpacity (stageAlpha);
+            auto drawOneFrfr = [&] (float cxPos, float w, float h)
+            {
+                g.setColour (juce::Colours::black.withAlpha (0.44f * stageAlpha));
+                g.fillEllipse (cxPos - w * 0.48f, srcFloorY - 3.5f, w * 0.96f, 10.5f);
+                g.setOpacity (stageAlpha);
+                g.drawImage (frfrImg, juce::Rectangle<float> (cxPos - w * 0.5f, srcFloorY - h + 5.0f, w, h),
+                             juce::RectanglePlacement::stretchToFit);
+                g.setOpacity (1.0f);
+            };
             if (mainStereo)
             {
                 const float gapX = drawW * 0.62f;
-                const float sw = drawW * 0.92f, sh = drawH * 0.92f;
-                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX - gapX - sw * 0.5f, srcFloorY - sh + 5.0f, sw, sh),
-                             juce::RectanglePlacement::stretchToFit);
-                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX + gapX - sw * 0.5f, srcFloorY - sh + 5.0f, sw, sh),
-                             juce::RectanglePlacement::stretchToFit);
+                drawOneFrfr (srcFloorX - gapX, drawW * 0.92f, drawH * 0.92f);
+                drawOneFrfr (srcFloorX + gapX, drawW * 0.92f, drawH * 0.92f);
             }
             else
             {
-                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, srcFloorY - drawH + 5.0f, drawW, drawH),
-                             juce::RectanglePlacement::stretchToFit);
+                drawOneFrfr (srcFloorX, drawW, drawH);
             }
-            g.setOpacity (1.0f);
         }
         else
         {
+            g.setColour (juce::Colours::black.withAlpha (0.46f * stageAlpha));
+            g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
             drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, 8, monitorIdx, mainStereo, roomScale, stageAlpha);
         }
     }
@@ -2299,9 +2316,10 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         const float selY = loadP (pMicY[uHud]);
         const float selDist = AcousticEngine::computeStandDistanceMeters (roomIdx, selX, selY);
 
-        juce::String panStr = "CENTER (0.00)";
-        if (selX < -0.02f) panStr = juce::String (std::abs (selX) * 100.0f, 0) + "% L";
-        else if (selX > 0.02f) panStr = juce::String (selX * 100.0f, 0) + "% R";
+        juce::String panStr = "CENTER";
+        const int panPct = std::clamp (static_cast<int> (std::round (std::abs (selX) * 100.0f)), 0, 100);
+        if (selX < -0.02f && panPct > 0) panStr = juce::String (panPct) + "% L";
+        else if (selX > 0.02f && panPct > 0) panStr = juce::String (panPct) + "% R";
 
         juce::Rectangle<float> hud (area.getRight() - 190.0f, area.getBottom() - 42.0f, 182.0f, 35.0f);
         g.setColour (juce::Colour (0xff120d09).withAlpha (0.88f));

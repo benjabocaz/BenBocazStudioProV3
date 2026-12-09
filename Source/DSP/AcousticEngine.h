@@ -856,8 +856,11 @@ public:
 
         transFastCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
         transSlowCoeff = 1.0f - std::exp (-1.0f / (0.0280f * fs));
-        atkPreCoeff    = 1.0f - std::exp (-1.0f / (0.0060f * fs));
-        atkRelCoeff    = 1.0f - std::exp (-1.0f / (0.1600f * fs));
+        atkFastCoeff    = 1.0f - std::exp (-1.0f / (0.0025f * fs));
+        atkFastRelCoeff = 1.0f - std::exp (-1.0f / (0.0220f * fs));
+        atkSlowCoeff    = 1.0f - std::exp (-1.0f / (0.0320f * fs));
+        atkSlowRelCoeff = 1.0f - std::exp (-1.0f / (0.1400f * fs));
+        atkDipSmCoeff   = 1.0f - std::exp (-1.0f / (0.0030f * fs));
         ceilingFan.prepare (sr);
 
         // Buffers ER ajustados al milimetro (L1/L2 friendly):
@@ -944,7 +947,7 @@ public:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkPreEnv = atkSlowEnv = 0.0f;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true;
         ceilingFan.reset();
         smLowDb = smMidDb = smHighDb = 0.0f;
 
@@ -1435,11 +1438,11 @@ public:
         float* mainTapR = captureMainTap ? mainTapOut->getWritePointer (1) : nullptr;
 
         const float roomAtk       = std::clamp (cfg.roomAttack, 0.0f, 1.0f);
-        const float ambEarlyScale = 1.0f - 0.80f * roomAtk;
-        const float ambFdnBoost   = 1.0f + 0.26f * roomAtk;
-        const float atkTauSec     = 0.024f + std::pow (roomAtk, 1.45f) * 0.280f;
-        const float atkSlowCoeff  = 1.0f - std::exp (-1.0f / (atkTauSec * fs));
-        const float atkFloor      = 1.0f - 0.88f * roomAtk;
+        const float ambEarlyScale = 1.0f;
+        const float ambFdnBoost   = 1.0f;
+        const float atkRampSec    = 0.015f + std::pow (roomAtk, 1.30f) * 0.165f; // 15 ms .. 180 ms
+        const float atkRampInc    = 1.0f / (atkRampSec * fs);
+        const float atkMinGain    = 1.0f - 0.88f * roomAtk; // Fade-in desde abajo hasta 1.000 exacto!
         const int   fanSpeedIdx   = std::clamp (cfg.fanSpeed, 0, 3);
 
         // Procesamiento en mini-bloques de 64 muestras (vive en L1 + cero ramas en cadenas EQ/Comp)
@@ -1752,23 +1755,56 @@ public:
                     ambBufR[k] /= (1.0f + std::max (0.0f, ambTransFastR - ambTransSlowR) * 1.45f);
                 }
 
-                // Fundido de ataque tipo envolvente sobre Mics 2-4 (de menos volumen a mas sin cortar colas)
+                // Fade-in real tipo envolvente sobre Mics 2-4: entra de menos a mas y llega a 1.000 neutro exacto!
                 if (roomAtk > 0.002f)
                 {
-                    float lPre = atkPreEnv, lSlw = atkSlowEnv;
-                    const float lPreC = atkPreCoeff, lRelC = atkRelCoeff, lSlwC = atkSlowCoeff, lFlr = atkFloor;
+                    float lFast = atkFastEnv, lSlow = atkSlowEnv;
+                    float lPos  = atkFadePos, lGain = atkSmGain;
+                    bool  lArm  = atkArmed;
+
+                    const float lFAtk = atkFastCoeff, lFRel = atkFastRelCoeff;
+                    const float lSAtk = atkSlowCoeff, lSRel = atkSlowRelCoeff;
+                    const float lDipC = atkDipSmCoeff, lInc = atkRampInc, lMin = atkMinGain;
+
                     for (int k = 0; k < chunk; ++k)
                     {
                         const float x = dryRefBuf[k];
-                        lPre += ((x > lPre)    ? lPreC : lRelC) * (x - lPre);
-                        lSlw += ((lPre > lSlw) ? lSlwC : lRelC) * (lPre - lSlw);
-                        const float bloom = (lPre > 1.0e-4f)
-                            ? (lFlr + (1.0f - lFlr) * std::min (1.0f, lSlw / (lPre + 1.0e-6f)))
-                            : 1.0f;
-                        ambBufL[k] *= bloom;
-                        ambBufR[k] *= bloom;
+                        lFast += ((x > lFast) ? lFAtk : lFRel) * (x - lFast);
+                        lSlow += ((x > lSlow) ? lSAtk : lSRel) * (x - lSlow);
+
+                        if (lArm)
+                        {
+                            if (lFast > 0.012f && lFast > lSlow * 1.55f + 0.008f)
+                            {
+                                lPos = 0.0f;
+                                lArm = false;
+                            }
+                        }
+                        else if (lFast <= lSlow * 1.12f + 0.004f)
+                        {
+                            lArm = true;
+                        }
+
+                        if (lPos < 1.0f)
+                            lPos = std::min (1.0f, lPos + lInc);
+
+                        const float curve   = lPos * lPos * (3.0f - 2.0f * lPos);
+                        const float targetG = lMin + (1.0f - lMin) * curve;
+                        lGain = (targetG < lGain) ? (lGain + lDipC * (targetG - lGain)) : targetG;
+
+                        ambBufL[k] *= lGain;
+                        ambBufR[k] *= lGain;
                     }
-                    atkPreEnv = lPre; atkSlowEnv = lSlw;
+
+                    atkFastEnv = lFast; atkSlowEnv = lSlow;
+                    atkFadePos = lPos;  atkSmGain  = lGain;
+                    atkArmed   = lArm;
+                }
+                else
+                {
+                    atkFadePos = 1.0f;
+                    atkSmGain  = 1.0f;
+                    atkArmed   = true;
                 }
 
                 // Ventilador de techo vintage (Doppler + Swirl en Mics 2-4, < 140 Hz protegido en fase)
@@ -2060,7 +2096,7 @@ private:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
-        atkPreEnv = atkSlowEnv = 0.0f;
+        atkFastEnv = atkSlowEnv = 0.0f; atkFadePos = 1.0f; atkSmGain = 1.0f; atkArmed = true;
         ceilingFan.reset();
     }
 
@@ -2162,8 +2198,11 @@ private:
     float transFastCoeff = 0.01f, transSlowCoeff = 0.001f;
     float ambTransFastL = 0.0f, ambTransFastR = 0.0f;
     float ambTransSlowL = 0.0f, ambTransSlowR = 0.0f;
-    float atkPreCoeff = 0.003f, atkRelCoeff = 0.00013f;
-    float atkPreEnv = 0.0f, atkSlowEnv = 0.0f;
+    float atkFastCoeff = 0.008f, atkFastRelCoeff = 0.001f;
+    float atkSlowCoeff = 0.0007f, atkSlowRelCoeff = 0.00015f, atkDipSmCoeff = 0.007f;
+    float atkFastEnv = 0.0f, atkSlowEnv = 0.0f;
+    float atkFadePos = 1.0f, atkSmGain = 1.0f;
+    bool  atkArmed   = true;
     CeilingFanStage ceilingFan;
 
     float smLowDb = 0.0f, smMidDb = 0.0f, smHighDb = 0.0f;

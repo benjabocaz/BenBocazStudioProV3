@@ -939,11 +939,13 @@ public:
         }
     }
 
-    void configure (int sourceIdx, float driveAmount, float offAxisNorm = 0.0f)
+    void configure (int sourceIdx, int subTypeIdx, float driveAmount, float offAxisNorm = 0.0f, bool stereoMode = false)
     {
         active = false;
         stereoSpreadAmount = 0.0f;
         isBassCab = false;
+        isFrfr = false;
+        keepStereo = false;
         cabDrive = std::clamp (driveAmount, 0.0f, 1.0f);
         const float offAx = std::clamp (offAxisNorm, 0.0f, 1.0f);
 
@@ -1016,6 +1018,51 @@ public:
                 lpf2[ch].setLowPass (tweeterCut * 1.12f, 0.72f);
             }
         }
+        else if (sourceIdx == 8) // FRFR Cab (0: Guitar 12" Wedge, 1: Bass 15", 2: Studio Flat)
+        {
+            active = true;
+            isFrfr = true;
+            keepStereo = stereoMode;
+            const int frfrType = std::clamp (subTypeIdx, 0, 2);
+
+            if (frfrType == 0) // FRFR Guitar (12" Wedge estilo Headrush — abierto para NAM/IR)
+            {
+                const float hfCut = juce::jmap (offAx, 0.0f, 1.0f, 14800.0f, 8600.0f);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    hpf[ch].setHighPass (52.0f, 0.75f);
+                    boxRes[ch].setPeak (112.0f, 1.8f, 1.30f);
+                    cabBody[ch].setPeak (260.0f, -0.8f, 1.10f);
+                    coneNotch1[ch].setPeak (2200.0f, -0.9f, 2.20f);
+                    coneEdge[ch].setPeak (4800.0f, juce::jmap (offAx, 0.0f, 1.0f, 0.8f, -1.2f), 1.20f);
+                    lpf1[ch].setLowPass (hfCut, 0.72f);
+                }
+            }
+            else if (frfrType == 1) // FRFR Bass (15" Full-Range moderno: sub limpio + clank definido)
+            {
+                isBassCab = true;
+                const float hfCut = juce::jmap (offAx, 0.0f, 1.0f, 11800.0f, 6800.0f);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    hpf[ch].setHighPass (30.0f, 0.75f);
+                    boxRes[ch].setPeak (74.0f, 2.2f, 1.35f);
+                    cabBody[ch].setPeak (275.0f, -1.3f, 1.15f);
+                    coneNotch1[ch].setPeak (1400.0f, -0.8f, 2.20f);
+                    coneEdge[ch].setPeak (3200.0f, juce::jmap (offAx, 0.0f, 1.0f, 1.4f, -0.4f), 1.35f);
+                    lpf1[ch].setLowPass (hfCut, 0.74f);
+                }
+            }
+            else // FRFR Studio (Flat Coaxial para modelers, sintes o acusticos)
+            {
+                const float hfCut = juce::jmap (offAx, 0.0f, 1.0f, 16800.0f, 10200.0f);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    hpf[ch].setHighPass (38.0f, 0.7071f);
+                    boxRes[ch].setPeak (95.0f, 1.0f, 1.20f);
+                    lpf1[ch].setLowPass (hfCut, 0.7071f);
+                }
+            }
+        }
     }
 
     void processBuffer (juce::AudioBuffer<float>& buffer) noexcept
@@ -1026,10 +1073,14 @@ public:
         auto* L = buffer.getWritePointer (0);
         auto* R = buffer.getWritePointer (1);
         const float atkCoeff = isBassCab ? exAtkCoeffBass : exAtkCoeffGtr;
-        const float satDrive = 1.08f + cabDrive * (isBassCab ? 0.95f : 1.35f);
-        const float bias = (isBassCab ? 0.035f : 0.055f) * cabDrive;
+        const float satDrive = isFrfr
+            ? (1.03f + cabDrive * (isBassCab ? 0.45f : 0.62f))
+            : (1.08f + cabDrive * (isBassCab ? 0.95f : 1.35f));
+        const float bias = (isFrfr ? 0.022f : (isBassCab ? 0.035f : 0.055f)) * cabDrive;
         const float biasTanh = AnalogDspFast::fastTanh (bias);
-        const float invNorm = 1.0f / (1.0f + cabDrive * 0.52f);
+        const float invNorm = 1.0f / (1.0f + cabDrive * (isFrfr ? 0.28f : 0.52f));
+        const float exWeight = isFrfr ? (isBassCab ? 0.38f : 0.26f) : (isBassCab ? 0.85f : 0.60f);
+        const float palmMax  = isFrfr ? 0.14f : 0.30f;
 
         auto processChannel = [&] (int ch, float x) noexcept -> float
         {
@@ -1039,7 +1090,7 @@ public:
             const float absLow = std::abs (exLowState[c]);
             const float coeff = (absLow > exEnv[c]) ? atkCoeff : exRelCoeff;
             exEnv[c] += coeff * (absLow - exEnv[c]);
-            const float excursionComp = 1.0f / (1.0f + exEnv[c] * (isBassCab ? 0.85f : 0.60f));
+            const float excursionComp = 1.0f / (1.0f + exEnv[c] * exWeight);
 
             float y = (AnalogDspFast::fastTanh (x * satDrive + bias) - biasTanh) * invNorm;
             y *= excursionComp;
@@ -1059,12 +1110,12 @@ public:
             const float absPalm = std::abs (palmBand);
             palmEnv[c] += ((absPalm > palmEnv[c]) ? atkCoeff : exRelCoeff) * (absPalm - palmEnv[c]);
             const float palmOver = std::max (0.0f, palmEnv[c] - 0.055f);
-            const float palmDuck = std::clamp (palmOver * (isBassCab ? 1.35f : 1.85f), 0.0f, 0.30f);
+            const float palmDuck = std::clamp (palmOver * (isBassCab ? 1.35f : 1.85f), 0.0f, palmMax);
             y -= palmBand * palmDuck;
 
             if (isBassCab)
             {
-                y *= 0.72f;
+                y *= isFrfr ? 0.90f : 0.72f;
                 y = AnalogDspFast::fastTanh (y * 0.92f) / 0.92f;
             }
 
@@ -1073,12 +1124,17 @@ public:
 
         for (int i = 0; i < numSamples; ++i)
         {
-            if (stereoSpreadAmount <= 0.001f)
+            if (stereoSpreadAmount <= 0.001f && ! keepStereo)
             {
                 const float monoIn = 0.5f * (L[i] + R[i]);
                 const float out = processChannel (0, monoIn);
                 L[i] = out;
                 R[i] = out;
+            }
+            else if (keepStereo && stereoSpreadAmount <= 0.001f)
+            {
+                L[i] = processChannel (0, L[i]);
+                R[i] = processChannel (1, R[i]);
             }
             else
             {
@@ -1096,6 +1152,8 @@ private:
     double sr = 44100.0;
     bool active = false;
     bool isBassCab = false;
+    bool isFrfr = false;
+    bool keepStereo = false;
     float cabDrive = 0.2f;
     float stereoSpreadAmount = 0.0f;
     float exAtkCoeffGtr = 0.005f, exAtkCoeffBass = 0.0016f, exRelCoeff = 0.0003f, exLowCoeff = 0.02f;

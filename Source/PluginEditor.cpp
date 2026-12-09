@@ -1683,7 +1683,7 @@ int Studio4MicStagePad::findTargetStand (juce::Point<float> pt, juce::Rectangle<
     return best;
 }
 
-void Studio4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, float scale, float alpha) const
+void Studio4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const
 {
     auto drawCabinet = [&] (float x, float y, float w, float h, juce::Colour tolex, juce::Colour grille, int speakers)
     {
@@ -1709,6 +1709,45 @@ void Studio4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float flo
         }
     };
 
+    auto drawFrfrWedge = [&] (float x, float y, float w, float h, bool isBass15)
+    {
+        // Monitor FRFR angular estilo Headrush (carcasa grafito mate + rejilla coaxial + LED ambar)
+        juce::Path body;
+        body.startNewSubPath (x - w * 0.44f, y - h);
+        body.lineTo          (x + w * 0.44f, y - h);
+        body.lineTo          (x + w * 0.52f, y);
+        body.lineTo          (x - w * 0.52f, y);
+        body.closeSubPath();
+
+        g.setColour (juce::Colour (0xff1c1e22).withAlpha (alpha));
+        g.fillPath (body);
+        g.setColour (juce::Colour (0xff7e8690).withAlpha (0.85f * alpha));
+        g.strokePath (body, juce::PathStrokeType (1.2f));
+
+        juce::Path grille;
+        grille.startNewSubPath (x - w * 0.37f, y - h * 0.86f);
+        grille.lineTo          (x + w * 0.37f, y - h * 0.86f);
+        grille.lineTo          (x + w * 0.43f, y - h * 0.14f);
+        grille.lineTo          (x - w * 0.43f, y - h * 0.14f);
+        grille.closeSubPath();
+        g.setColour (juce::Colour (0xff2b2e33).withAlpha (0.95f * alpha));
+        g.fillPath (grille);
+
+        // Cono coaxial principal + tweeter central
+        const float r = std::min (w, h) * (isBass15 ? 0.30f : 0.27f);
+        const float cy = y - h * 0.50f;
+        g.setColour (juce::Colour (0xff111316).withAlpha (0.72f * alpha));
+        g.fillEllipse (x - r, cy - r, r * 2.0f, r * 2.0f);
+        g.setColour (juce::Colour (0xff58606b).withAlpha (0.65f * alpha));
+        g.drawEllipse (x - r, cy - r, r * 2.0f, r * 2.0f, 1.0f);
+        g.setColour (juce::Colour (0xffcfa25a).withAlpha (0.72f * alpha));
+        g.fillEllipse (x - r * 0.26f, cy - r * 0.26f, r * 0.52f, r * 0.52f);
+
+        // Micro-LED de encendido frontal
+        g.setColour (juce::Colour (0xffffbf54).withAlpha (0.90f * alpha));
+        g.fillEllipse (x + w * 0.30f, y - h * 0.94f, 3.0f, 3.0f);
+    };
+
     if (sourceIdx == 4)
         drawCabinet (cx, floorY, 64.0f * scale, 54.0f * scale, juce::Colour (0xff241c16), juce::Colour (0xff8a7152), 1);
     else if (sourceIdx == 5)
@@ -1716,13 +1755,50 @@ void Studio4MicStagePad::drawAmpFallback (juce::Graphics& g, float cx, float flo
         drawCabinet (cx - 42.0f * scale, floorY, 58.0f * scale, 48.0f * scale, juce::Colour (0xff241c16), juce::Colour (0xff8a7152), 1);
         drawCabinet (cx + 42.0f * scale, floorY, 58.0f * scale, 48.0f * scale, juce::Colour (0xff241c16), juce::Colour (0xff8a7152), 1);
     }
-    else
+    else if (sourceIdx == 6)
     {
         drawCabinet (cx, floorY, 72.0f * scale, 66.0f * scale, juce::Colour (0xff191716), juce::Colour (0xff3a3836), 2);
         g.setColour (juce::Colour (0xff2b2927).withAlpha (alpha));
         g.fillRoundedRectangle (cx - 32.0f * scale, floorY - 82.0f * scale, 64.0f * scale, 16.0f * scale, 2.0f);
         g.setColour (juce::Colour (0xffe5a94c).withAlpha (0.85f * alpha));
         g.drawRect (cx - 27.0f * scale, floorY - 77.0f * scale, 54.0f * scale, 6.0f * scale, 1.0f);
+    }
+    else if (sourceIdx == 7) // Line / Direct: Caja DI Boutique de Estudio
+    {
+        const float w = 68.0f * scale;
+        const float h = 24.0f * scale;
+        g.setColour (juce::Colour (0xff1d1814).withAlpha (alpha));
+        g.fillRoundedRectangle (cx - w * 0.5f, floorY - h, w, h, 3.0f * scale);
+        g.setColour (juce::Colour (0xffd6a458).withAlpha (0.90f * alpha));
+        g.drawRoundedRectangle (cx - w * 0.5f, floorY - h, w, h, 3.0f * scale, 1.2f);
+
+        // Conectores XLR/TRS + LED ambar
+        g.setColour (juce::Colour (0xff0c0a08).withAlpha (alpha));
+        g.fillEllipse (cx - w * 0.32f, floorY - h * 0.66f, 7.0f * scale, 7.0f * scale);
+        if (mainStereo)
+            g.fillEllipse (cx - w * 0.14f, floorY - h * 0.66f, 7.0f * scale, 7.0f * scale);
+
+        g.setColour (juce::Colour (0xffffc866).withAlpha (0.95f * alpha));
+        g.fillEllipse (cx + w * 0.28f, floorY - h * 0.64f, 4.5f * scale, 4.5f * scale);
+
+        g.setColour (juce::Colour (0xffe8d9be).withAlpha (0.90f * alpha));
+        g.setFont (juce::Font (juce::FontOptions (7.6f * std::clamp (scale, 0.8f, 1.15f)).withStyle ("Bold")));
+        g.drawText ("DI", juce::Rectangle<float> (cx - 10.0f * scale, floorY - h, 24.0f * scale, h), juce::Justification::centred);
+    }
+    else if (sourceIdx == 8) // FRFR Cab (Mono = 1 wedge, MAIN STEREO = par estereo de wedges!)
+    {
+        const bool isBass15 = (monitorIdx == 1);
+        const float w = (isBass15 ? 70.0f : 60.0f) * scale;
+        const float h = (isBass15 ? 52.0f : 42.0f) * scale;
+        if (mainStereo)
+        {
+            drawFrfrWedge (cx - 42.0f * scale, floorY, w * 0.90f, h * 0.92f, isBass15);
+            drawFrfrWedge (cx + 42.0f * scale, floorY, w * 0.90f, h * 0.92f, isBass15);
+        }
+        else
+        {
+            drawFrfrWedge (cx, floorY, w, h, isBass15);
+        }
     }
 }
 
@@ -1737,17 +1813,19 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
     g.setColour (juce::Colour (0xffe5a94c));
     g.drawRoundedRectangle (card, 6.0f, 1.3f);
 
-    static const std::array<juce::String, 7> titles {
+    static const std::array<juce::String, 9> titles {
         "TIPS: VOCALS (3 TECHNIQUES)",
         "TIPS: DRUMS (3 TECHNIQUES)",
         "TIPS: ENSEMBLE (3 TECHNIQUES)",
         "TIPS: MONITORS (3 TECHNIQUES)",
         "TIPS: GUITAR MONO (3 TECHNIQUES)",
         "TIPS: GUITAR STEREO (3 TECHNIQUES)",
-        "TIPS: BASS AMP (3 TECHNIQUES)"
+        "TIPS: BASS AMP (3 TECHNIQUES)",
+        "TIPS: LINE / DIRECT (NAM & SYNTHS)",
+        "TIPS: FRFR CAB (MODELERS & RIGS)"
     };
 
-    static const std::array<juce::String, 7> bodies {
+    static const std::array<juce::String, 9> bodies {
         "1. Proximity Effect: Drag 1:MAIN closer for warm bass, farther for air.\n"
         "2. Clean Bloom: Raise ROOM ATTACK so Mics 2-4 swell behind consonants.\n"
         "3. Haas / Comb: Turn PHASE SAFE OFF + move FAR L/R for physical width.",
@@ -1757,7 +1835,7 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
         "3. Psych Fan: Set Fan to ALL (or ROOM) in MED/FAST to swirl the whole kit.",
 
         "1. Synths & Keys: Use Ceiling Fan (ROOM / MAIN / ALL) for Leslie swirl.\n"
-        "2. Bass Synth Safe: Keep 1:MAIN Mono + DE-MUD ON; Fan protects <140 Hz!\n"
+        "2. Bass Synth Safe: Keep 1:MAIN Mono + DE-MUD ON; Fan protects <115 Hz!\n"
         "3. Blumlein Stereo: Mute 1:MAIN and push 2:ROOM PAIR (Figure-8) wide.",
 
         "1. Swedien Synth Re-Mic: Play synths thru Altec 604 or NS-10M in room.\n"
@@ -1774,10 +1852,18 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
 
         "1. Sub Anchor: Keep 1:MAIN Mono close/center + Pultec 60 Hz boost.\n"
         "2. Wide Top Safe: DE-MUD ON keeps subs mono while room opens mids.\n"
-        "3. Re-Amp Bass Synth: Drive Neve + 1176 to glue synth bass into wood."
+        "3. Re-Amp Bass Synth: Drive Neve + 1176 to glue synth bass into wood.",
+
+        "1. Zero Double-Cab: Full 20Hz-20kHz path for NAM/IR captures & synths.\n"
+        "2. Mono or Stereo: Toggle MAIN STEREO to match your pedalboard output.\n"
+        "3. Console Only: Turn ROOM OFF to use pure Neve/Pultec/Comp + Chambers.",
+
+        "1. Real Floor Wedge: Adds 12\" Guitar / 15\" Bass / Flat cab projection.\n"
+        "2. Stereo FRFR Rig: Turn MAIN STEREO ON for dual stereo FRFR wedges.\n"
+        "3. Off-Axis Soften: Drag 1:MAIN sideways to tame digital fizz smoothly."
     };
 
-    const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 6));
+    const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 8));
     auto inner = card.reduced (9.0f, 7.0f);
 
     g.setColour (juce::Colour (0xfff4c370));
@@ -1856,16 +1942,17 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     g.setColour (juce::Colours::black.withAlpha (0.48f * stageAlpha));
     g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
 
-    const size_t sIdx = static_cast<size_t> (std::clamp (sourceIdx, 0, 6));
-    const auto& srcImg = assets->sourceImgs[sIdx];
+    const int clampedSrc = std::clamp (sourceIdx, 0, 8);
+    const bool hasImgSlot = (clampedSrc < 7);
+    const juce::Image srcImg = hasImgSlot ? assets->sourceImgs[static_cast<size_t> (clampedSrc)] : juce::Image{};
     if (srcImg.isValid())
     {
         static constexpr std::array<float, 7> srcHeightRatios { 0.33f, 0.36f, 0.37f, 0.31f, 0.17f, 0.23f, 0.29f };
-        const float drawH  = area.getHeight() * srcHeightRatios[sIdx] * roomScale;
+        const float drawH  = area.getHeight() * srcHeightRatios[static_cast<size_t> (clampedSrc)] * roomScale;
         const float aspect = static_cast<float> (srcImg.getWidth()) / std::max (1.0f, static_cast<float> (srcImg.getHeight()));
         const float drawW  = drawH * aspect;
         float yNudge = isCabinetSource ? 6.0f : 8.0f;
-        if (sourceIdx == 5)
+        if (clampedSrc == 5)
             yNudge += drawH * 0.16f;
 
         juce::Rectangle<float> srcDest (srcFloorX - drawW * 0.5f, srcFloorY - drawH + yNudge, drawW, drawH);
@@ -1873,18 +1960,23 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         g.drawImage (srcImg, srcDest, juce::RectanglePlacement::stretchToFit);
         g.setOpacity (1.0f);
     }
-    else if (sourceIdx >= 4)
+    else if (clampedSrc >= 4)
     {
-        drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, sourceIdx, roomScale, stageAlpha);
+        drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, clampedSrc, monitorIdx, mainStereo, roomScale, stageAlpha);
     }
 
-    static const std::array<juce::String, 7> srcLabels {
+    static const std::array<juce::String, 9> srcLabels {
         "SOURCE: VOCALS", "SOURCE: DRUMS", "SOURCE: ENSEMBLE", "MONITORS",
-        "GUITAR CAB (MONO)", "GUITAR CAB (STEREO)", "BASS AMP (LOW END)"
+        "GUITAR CAB (MONO)", "GUITAR CAB (STEREO)", "BASS AMP (LOW END)",
+        "LINE / DIRECT", "FRFR CAB"
     };
-    juce::String srcLbl = srcLabels[sIdx];
-    if (sourceIdx == 3)
+    juce::String srcLbl = srcLabels[static_cast<size_t> (clampedSrc)];
+    if (clampedSrc == 3)
         srcLbl = (monitorIdx == 0 ? "MONITORS: ALTEC" : (monitorIdx == 1 ? "MONITORS: NS-10" : "MONITORS: JBL PA"));
+    else if (clampedSrc == 7)
+        srcLbl = mainStereo ? "LINE / DIRECT (ST)" : "LINE / DIRECT (MONO)";
+    else if (clampedSrc == 8)
+        srcLbl = (monitorIdx == 0 ? "FRFR: GUITAR 12\"" : (monitorIdx == 1 ? "FRFR: BASS 15\"" : "FRFR: STUDIO FLAT"));
 
 
 
@@ -2377,7 +2469,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (chainBox,     { "EQ-Comp -> Room/Ch", "Comp-EQ -> Room/Ch", "Room -> EQ-Comp-Ch", "Room -> Comp-EQ-Ch", "Room/Ch -> Comp-EQ" }, chainLbl, "ROUTING");
     setupCombo (vocalSrcBox,  { "Shure SM27", "Shure SM57", "Shure SM7B", "Generic LDC" }, vocalSrcLbl, "YOUR INPUT MIC");
     setupCombo (vocalTgtBox,  { "Sony C-800G", "Neumann TLM 103", "Aston Origin" }, vocalTgtLbl, "TARGET VOCAL MIC");
-    setupCombo (sourceBox,    { "Vocals", "Drums", "Ensemble", "Monitors (Swedien)", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)" }, sourceLbl, "ROOM SOURCE");
+    setupCombo (sourceBox,    { "Vocals", "Drums", "Ensemble", "Monitors (Swedien)", "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)", "Line / Direct", "FRFR Cab" }, sourceLbl, "ROOM SOURCE");
     setupCombo (monitorBox,   { "Altec Main", "NS-10 Nearfield", "JBL PA Wedge" }, monitorLbl, "MONITOR SPEAKER");
     setupCombo (roomBox,      { "Studio A (Shangri-La)", "Studio B (Canyon)", "Volcano" }, roomLbl, "STUDIO ROOM");
     setupCombo (wallsBox,     { "Tight / Damped", "Live / Cedar Wood" }, wallsLbl, "ROOM WALLS");
@@ -2385,7 +2477,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (chamberBox,   { "Chamber 1 (Bright)", "Chamber 3 (Classic)", "Chamber 5 (Deep)", "Chamber 8 (Dense)", "Custom WAV IR" }, chamberLbl, "ECHO CHAMBER");
     setupCombo (eqTypeBox,    { "Neve 1073 (British)", "Pultec EQP-1A (Tube)", "API 550A (Punch)", "SSL 4000E (Clean)" }, eqTypeLbl, "EQ MODEL");
     setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
-    setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber" }, parRouteLbl, "PAR ROUTE");
+    setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber", "Main Mic" }, parRouteLbl, "PAR ROUTE");
 
     addAndMakeVisible (eqHpfKnob);
     addAndMakeVisible (eqLowDualKnob);
@@ -2501,17 +2593,23 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     sourceBox.onChange = [this]
     {
+        const int srcIdx = sourceBox.getSelectedItemIndex();
+        updateMonitorBoxForSource (srcIdx);
+
         if (! isApplyingPreset && (sourceBox.isPopupActive() || sourcePopupWasActive))
         {
             sourcePopupWasActive = false;
             sourceGraceTicks = 0;
-            const int srcIdx = sourceBox.getSelectedItemIndex();
-            const bool isMonoSource = (srcIdx == 0 || srcIdx == 4 || srcIdx == 6);
-            if (auto* pMainSt = audioProcessor.apvts.getParameter ("mainStereo"))
+            // En Line/Direct (7) y FRFR Cab (8) el usuario elige libremente MAIN STEREO Mono/Stereo
+            if (srcIdx < 7)
             {
-                pMainSt->beginChangeGesture();
-                pMainSt->setValueNotifyingHost (isMonoSource ? 0.0f : 1.0f);
-                pMainSt->endChangeGesture();
+                const bool isMonoSource = (srcIdx == 0 || srcIdx == 4 || srcIdx == 6);
+                if (auto* pMainSt = audioProcessor.apvts.getParameter ("mainStereo"))
+                {
+                    pMainSt->beginChangeGesture();
+                    pMainSt->setValueNotifyingHost (isMonoSource ? 0.0f : 1.0f);
+                    pMainSt->endChangeGesture();
+                }
             }
         }
         roomPad.repaint();
@@ -2544,6 +2642,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     updateFanButtonUI (initFanSpd);
     updateFanTargetUI (initFanTgt, initFanSpd);
     updateEqFreqLabelsForModel (pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0);
+    updateMonitorBoxForSource  (pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     startTimerHz (12);
 }
@@ -2598,6 +2697,10 @@ void BenBocazStudioProEditor::timerCallback()
     const int eqM = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
     if (eqM != lastEqModelIdx)
         updateEqFreqLabelsForModel (eqM);
+
+    const int srcNow = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
+    if (srcNow != lastSourceForMonIdx)
+        updateMonitorBoxForSource (srcNow);
 
     const auto curIrName = audioProcessor.getLoadedIRName();
     if (curIrName != lastIrName)
@@ -2658,6 +2761,26 @@ void BenBocazStudioProEditor::updateEqFreqLabelsForModel (int eqModelIdx)
             eqHighDualKnob.setFreqLabels ({ "6k", "9k", "12k", "15k", "18k" });
             break;
     }
+}
+
+void BenBocazStudioProEditor::updateMonitorBoxForSource (int sourceIdx)
+{
+    lastSourceForMonIdx = sourceIdx;
+    const bool isFrfr = (sourceIdx == 8);
+    monitorLbl.setText (isFrfr ? "FRFR CABINET" : "MONITOR SPEAKER", juce::dontSendNotification);
+    if (isFrfr)
+    {
+        monitorBox.changeItemText (1, "FRFR Guitar (12\")");
+        monitorBox.changeItemText (2, "FRFR Bass (15\")");
+        monitorBox.changeItemText (3, "FRFR Studio (Flat)");
+    }
+    else
+    {
+        monitorBox.changeItemText (1, "Altec Main");
+        monitorBox.changeItemText (2, "NS-10 Nearfield");
+        monitorBox.changeItemText (3, "JBL PA Wedge");
+    }
+    monitorBox.repaint();
 }
 
 void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
@@ -3185,6 +3308,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     updateFanTargetUI (finalTgt, finalFan);
     const int finalEq = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
     updateEqFreqLabelsForModel (finalEq);
+    updateMonitorBoxForSource (finalSrc);
 }
 
 void BenBocazStudioProEditor::openIRFileChooser()

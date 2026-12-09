@@ -210,10 +210,11 @@ SharedStudioAssets::SharedStudioAssets()
 #endif
 }
 
-const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx)
+const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx, StudioKnobStyle style)
 {
     const int d = std::clamp (diameterPx, 16, 160);
-    auto it = knobCapCache.find (d);
+    const auto key = std::make_pair (d, static_cast<int> (style));
+    auto it = knobCapCache.find (key);
     if (it != knobCapCache.end())
         return it->second;
 
@@ -225,7 +226,45 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx)
     const float cx = static_cast<float> (imgSize) * 0.5f;
     const float cy = static_cast<float> (imgSize) * 0.5f;
     const float R  = static_cast<float> (d * scale) * 0.5f;
-    const float capR = R * 0.70f;
+    const float capRatio = (style == StudioKnobStyle::EqInnerBrass) ? 0.78f
+                         : ((style == StudioKnobStyle::CompGraphite) ? 0.73f : 0.70f);
+    const float capR = R * capRatio;
+
+    // Paleta por zona de consola (luz superior fija en el estudio; nunca rota con el mouse!)
+    juce::Colour skirtTop (0xff3c332c), skirtBot (0xff0d0a08), outerRim (0xff7a6448), innerRim (0xffd9ab62);
+    float rTint = 238.0f, gTint = 184.0f, bTint = 108.0f;
+    float baseLum = 0.56f, specAmp = 0.28f;
+    bool drawKnurling = false;
+
+    if (style == StudioKnobStyle::CompGraphite)
+    {
+        skirtTop = juce::Colour (0xff43484e);
+        skirtBot = juce::Colour (0xff121518);
+        outerRim = juce::Colour (0xff8a929c);
+        innerRim = juce::Colour (0xffb8c0c8);
+        rTint = 164.0f; gTint = 172.0f; bTint = 182.0f;
+        baseLum = 0.44f; specAmp = 0.26f;
+        drawKnurling = true;
+    }
+    else if (style == StudioKnobStyle::ChamberCopper)
+    {
+        skirtTop = juce::Colour (0xff4f2b1e);
+        skirtBot = juce::Colour (0xff160b07);
+        outerRim = juce::Colour (0xffb8704a);
+        innerRim = juce::Colour (0xffe59b6d);
+        rTint = 242.0f; gTint = 148.0f; bTint = 104.0f;
+        baseLum = 0.54f; specAmp = 0.30f;
+        drawKnurling = true;
+    }
+    else if (style == StudioKnobStyle::EqInnerBrass)
+    {
+        skirtTop = juce::Colour (0xff4a3d2e);
+        skirtBot = juce::Colour (0xff17120c);
+        outerRim = juce::Colour (0xffa8895c);
+        innerRim = juce::Colour (0xffe6bf78);
+        rTint = 232.0f; gTint = 192.0f; bTint = 132.0f;
+        baseLum = 0.54f; specAmp = 0.26f;
+    }
 
     {
         juce::Graphics g (img);
@@ -238,17 +277,31 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx)
                            R * 2.0f + spread * 0.25f, R * 2.0f + spread * 0.25f);
         }
 
-        // Falda exterior en baquelita vintage oscura
-        juce::ColourGradient skirt (juce::Colour (0xff3c332c), cx - R * 0.55f, cy - R * 0.55f,
-                                    juce::Colour (0xff0d0a08), cx + R * 0.65f, cy + R * 0.65f, true);
+        juce::ColourGradient skirt (skirtTop, cx - R * 0.55f, cy - R * 0.55f,
+                                    skirtBot, cx + R * 0.65f, cy + R * 0.65f, true);
         g.setGradientFill (skirt);
         g.fillEllipse (cx - R, cy - R, R * 2.0f, R * 2.0f);
 
-        g.setColour (juce::Colour (0xff7a6448).withAlpha (0.68f));
+        // Estriado radial sutil de hardware en perillas Grafito (Comp) y Cobre (Chambers)
+        if (drawKnurling)
+        {
+            constexpr int numFlutes = 28;
+            for (int f = 0; f < numFlutes; ++f)
+            {
+                const float ang = static_cast<float> (f) * (juce::MathConstants<float>::twoPi / static_cast<float> (numFlutes));
+                const float cs = std::cos (ang), sn = std::sin (ang);
+                const bool brightSide = (std::cos (ang + 2.35f) > 0.0f);
+                g.setColour (brightSide ? juce::Colours::white.withAlpha (0.14f) : juce::Colours::black.withAlpha (0.34f));
+                g.drawLine (cx + cs * (capR + 1.0f), cy + sn * (capR + 1.0f),
+                            cx + cs * (R - 1.5f),    cy + sn * (R - 1.5f), 1.6f);
+            }
+        }
+
+        g.setColour (outerRim.withAlpha (0.70f));
         g.drawEllipse (cx - R + 1.0f, cy - R + 1.0f, R * 2.0f - 2.0f, R * 2.0f - 2.0f, 1.5f);
     }
 
-    // Tapa central de bronce torneado con reflejo anisotropico conico real + micro-surcos
+    // Tapa central metalica torneada con reflejo anisotropico conico real + micro-surcos
     {
         juce::Image::BitmapData bm (img, juce::Image::BitmapData::readWrite);
         const int x0 = std::max (0, static_cast<int> (std::floor (cx - capR - 2.0f)));
@@ -271,15 +324,15 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx)
                 const float rNorm = std::clamp (dist / capR, 0.0f, 1.0f);
                 const float rings = 0.032f * std::sin (dist * 1.45f);
 
-                float lum = 0.56f + 0.28f * c2 + 0.10f * c1 + rings;
+                float lum = baseLum + specAmp * c2 + 0.10f * c1 + rings;
                 if (rNorm > 0.88f)
                     lum += (rNorm - 0.88f) * 1.25f * (0.4f + 0.6f * std::max (0.0f, c1));
 
-                lum = std::clamp (lum, 0.18f, 0.96f);
+                lum = std::clamp (lum, 0.16f, 0.96f);
 
-                const auto rCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 238.0f)), 0, 255));
-                const auto gCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 184.0f)), 0, 255));
-                const auto bCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * 108.0f)), 0, 255));
+                const auto rCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * rTint)), 0, 255));
+                const auto gCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * gTint)), 0, 255));
+                const auto bCol = static_cast<juce::uint8> (std::clamp (static_cast<int> (std::round (lum * bTint)), 0, 255));
 
                 if (dist <= capR - 0.6f)
                 {
@@ -298,11 +351,11 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx)
 
     {
         juce::Graphics g (img);
-        g.setColour (juce::Colour (0xffd9ab62).withAlpha (0.68f));
+        g.setColour (innerRim.withAlpha (0.72f));
         g.drawEllipse (cx - capR, cy - capR, capR * 2.0f, capR * 2.0f, 1.5f);
     }
 
-    auto res = knobCapCache.emplace (d, std::move (img));
+    auto res = knobCapCache.emplace (key, std::move (img));
     return res.first->second;
 }
 
@@ -589,14 +642,24 @@ RusticStudioLookAndFeel::RusticStudioLookAndFeel()
 
 void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
                                                 float sliderPos, float rotaryStartAngle, float rotaryEndAngle,
-                                                juce::Slider&)
+                                                juce::Slider& slider)
 {
+    const auto style = static_cast<StudioKnobStyle> (
+        static_cast<int> (slider.getProperties().getWithDefault ("knobStyle", 0)));
+
     auto bounds = juce::Rectangle<float> (static_cast<float> (x), static_cast<float> (y),
                                           static_cast<float> (width), static_cast<float> (height)).reduced (7.0f);
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const float cx = bounds.getCentreX();
     const float cy = bounds.getCentreY();
     const float angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
+
+    const juce::Colour litCol = (style == StudioKnobStyle::CompGraphite)  ? juce::Colour (0xffc8d2dc)
+                              : (style == StudioKnobStyle::ChamberCopper) ? juce::Colour (0xffe89c68)
+                                                                          : juce::Colour (0xffe5b05c);
+    const juce::Colour dimCol = (style == StudioKnobStyle::CompGraphite)  ? juce::Colour (0xff4d545c)
+                              : (style == StudioKnobStyle::ChamberCopper) ? juce::Colour (0xff664332)
+                                                                          : juce::Colour (0xff594a3a);
 
     constexpr int numTicks = 11;
     const float tickR = radius + 4.2f;
@@ -608,12 +671,12 @@ void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y,
         const float ty = cy - std::cos (a) * tickR;
         const bool lit = frac <= sliderPos + 0.01f;
         const float dotR = (i == 0 || i == 5 || i == 10) ? 1.55f : 1.15f;
-        g.setColour (lit ? juce::Colour (0xffe5b05c) : juce::Colour (0xff594a3a));
+        g.setColour (lit ? litCol : dimCol);
         g.fillEllipse (tx - dotR, ty - dotR, dotR * 2.0f, dotR * 2.0f);
     }
 
     const int diamInt = std::max (16, static_cast<int> (std::round (radius * 2.0f)));
-    const auto& capImg = assets->getOrCreateKnobCapCache (diamInt);
+    const auto& capImg = assets->getOrCreateKnobCapCache (diamInt, style);
     const float drawSize = static_cast<float> (diamInt) + 12.0f;
     g.drawImage (capImg,
                  juce::Rectangle<float> (cx - drawSize * 0.5f, cy - drawSize * 0.5f, drawSize, drawSize),
@@ -622,13 +685,14 @@ void RusticStudioLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y,
     juce::Path pointer;
     pointer.addRoundedRectangle (-1.5f, -radius * 0.86f, 3.0f, radius * 0.48f, 1.3f);
     pointer.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xff1a130c));
+    g.setColour (style == StudioKnobStyle::CompGraphite ? juce::Colour (0xff121519) : juce::Colour (0xff1a130c));
     g.fillPath (pointer);
 
     juce::Path tip;
-    tip.addRoundedRectangle (-0.75f, -radius * 0.82f, 1.5f, radius * 0.28f, 0.7f);
+    tip.addRoundedRectangle (-0.75f, -radius * 0.83f, 1.5f, radius * 0.30f, 0.7f);
     tip.applyTransform (juce::AffineTransform::rotation (angle).translated (cx, cy));
-    g.setColour (juce::Colour (0xfffdf3df));
+    g.setColour (style == StudioKnobStyle::CompGraphite ? juce::Colour (0xfff2f6fa)
+               : (style == StudioKnobStyle::ChamberCopper ? juce::Colour (0xffffebd6) : juce::Colour (0xfffdf3df)));
     g.fillPath (tip);
 }
 
@@ -694,6 +758,619 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
 }
 
 //==============================================================================
+// AnalogHpfKnob (Hardware HPF con serigrafia de frecuencias y peso tactil 420px)
+//==============================================================================
+AnalogHpfKnob::AnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef)
+{
+    if (auto* p = apvtsRef.getParameter ("eqHpf"))
+    {
+        hpfAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float v)
+        {
+            currentHz = std::clamp (v, 20.0f, 300.0f);
+            repaint();
+        });
+        hpfAtt->sendInitialUpdate();
+    }
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+float AnalogHpfKnob::valueToAngle (float hz) const noexcept
+{
+    constexpr float startA = -2.3561945f; // -135 deg
+    constexpr float endA   =  2.3561945f; // +135 deg
+    const float norm = std::clamp ((hz - 20.0f) / 280.0f, 0.0f, 1.0f);
+    return startA + norm * (endA - startA);
+}
+
+void AnalogHpfKnob::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xffe5b05c));
+    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
+    g.drawText ("HPF", b.removeFromTop (14.0f), juce::Justification::centred);
+
+    auto readoutArea = b.removeFromBottom (18.0f);
+    const float cx = b.getCentreX();
+    const float cy = b.getCentreY() + 2.0f;
+    const float outerR = 32.0f;
+
+    // Serigrafia analogica grabada directo sobre el chasis
+    struct Mark { float hz; const char* lbl; };
+    static constexpr std::array<Mark, 5> marks {{
+        { 20.0f,  "OFF" },
+        { 55.0f,  "55"  },
+        { 110.0f, "110" },
+        { 200.0f, "200" },
+        { 300.0f, "300" }
+    }};
+
+    g.setFont (juce::Font (juce::FontOptions (8.2f).withStyle ("Bold")));
+    for (const auto& m : marks)
+    {
+        const float a = valueToAngle (m.hz);
+        const float sn = std::sin (a), cs = -std::cos (a);
+        const bool active = (std::abs (currentHz - m.hz) < 12.0f);
+
+        g.setColour (active ? juce::Colour (0xfff4c370) : juce::Colour (0xff9e8d74));
+        g.fillEllipse (cx + sn * (outerR + 6.5f) - 1.5f, cy + cs * (outerR + 6.5f) - 1.5f, 3.0f, 3.0f);
+
+        const float lx = cx + sn * (outerR + 18.5f);
+        const float ly = cy + cs * (outerR + 16.5f);
+        g.setColour (active ? juce::Colour (0xfffaf0dc) : juce::Colour (0xffc9b89e));
+        g.drawText (m.lbl, juce::Rectangle<float> (lx - 15.0f, ly - 6.0f, 30.0f, 12.0f), juce::Justification::centred);
+    }
+
+    // Aro exterior metalico oscuro tipo Neve
+    g.setColour (juce::Colour (0xff120e0a).withAlpha (0.80f));
+    g.fillEllipse (cx - outerR - 2.0f, cy - outerR + 1.5f, (outerR + 2.0f) * 2.0f, (outerR + 2.0f) * 2.0f);
+    juce::ColourGradient bezel (juce::Colour (0xff4e453b), cx - outerR * 0.5f, cy - outerR * 0.5f,
+                                juce::Colour (0xff1a1612), cx + outerR * 0.6f, cy + outerR * 0.6f, true);
+    g.setGradientFill (bezel);
+    g.fillEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f);
+    g.setColour (isHovered ? juce::Colour (0xffe8b866) : juce::Colour (0xff786855));
+    g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, isHovered ? 1.4f : 1.0f);
+
+    // Tapa central de bronce torneado 2x
+    const int capDiam = 50;
+    const auto& capImg = assets->getOrCreateKnobCapCache (capDiam, StudioKnobStyle::EqInnerBrass);
+    const float drawSz = static_cast<float> (capDiam) + 12.0f;
+    g.drawImage (capImg, juce::Rectangle<float> (cx - drawSz * 0.5f, cy - drawSz * 0.5f, drawSz, drawSz),
+                 juce::RectanglePlacement::stretchToFit);
+
+    const float ang = valueToAngle (currentHz);
+    juce::Path ptr;
+    ptr.addRoundedRectangle (-1.5f, -outerR * 0.84f, 3.0f, outerR * 0.48f, 1.3f);
+    ptr.applyTransform (juce::AffineTransform::rotation (ang).translated (cx, cy));
+    g.setColour (juce::Colour (0xff1a130c));
+    g.fillPath (ptr);
+
+    juce::Path tip;
+    tip.addRoundedRectangle (-0.75f, -outerR * 0.80f, 1.5f, outerR * 0.30f, 0.7f);
+    tip.applyTransform (juce::AffineTransform::rotation (ang).translated (cx, cy));
+    g.setColour (juce::Colour (0xfffdf3df));
+    g.fillPath (tip);
+
+    // Lectura limpia inferior
+    g.setColour (juce::Colour (0xffe0d1b8));
+    g.setFont (juce::Font (juce::FontOptions (9.4f).withStyle ("Bold")));
+    const juce::String txt = (currentHz <= 21.5f) ? "OFF (20 Hz)" : (juce::String (static_cast<int> (std::round (currentHz))) + " Hz");
+    g.drawText (txt, readoutArea, juce::Justification::centred);
+}
+
+void AnalogHpfKnob::mouseMove (const juce::MouseEvent&)
+{
+    if (! isHovered) { isHovered = true; repaint(); }
+}
+
+void AnalogHpfKnob::mouseExit (const juce::MouseEvent&)
+{
+    if (isHovered) { isHovered = false; repaint(); }
+}
+
+void AnalogHpfKnob::mouseDown (const juce::MouseEvent& e)
+{
+    if (! hpfAtt) return;
+    isDragging = true;
+    dragStartHz = currentHz;
+    dragStartY = e.position.y;
+    hpfAtt->beginGesture();
+}
+
+void AnalogHpfKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! isDragging || ! hpfAtt) return;
+    const float sens = e.mods.isShiftDown() ? 900.0f : 420.0f; // Peso analogico firme
+    const float deltaNorm = (dragStartY - e.position.y) / sens;
+    const float nextHz = std::clamp (dragStartHz + deltaNorm * 280.0f, 20.0f, 300.0f);
+    hpfAtt->setValueAsPartOfGesture (nextHz);
+}
+
+void AnalogHpfKnob::mouseUp (const juce::MouseEvent&)
+{
+    if (isDragging && hpfAtt)
+        hpfAtt->endGesture();
+    isDragging = false;
+}
+
+void AnalogHpfKnob::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (hpfAtt)
+        hpfAtt->setValueAsCompleteGesture (20.0f);
+}
+
+void AnalogHpfKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
+{
+    if (! hpfAtt || std::abs (wheel.deltaY) < 1e-4f) return;
+    const float step = (wheel.deltaY > 0.0f ? 6.0f : -6.0f);
+    hpfAtt->setValueAsCompleteGesture (std::clamp (currentHz + step, 20.0f, 300.0f));
+}
+
+//==============================================================================
+// DualConcentricEqKnob (Neve 1073 Hardware Dual-Concentric: Gain + Stepped Freq)
+//==============================================================================
+DualConcentricEqKnob::DualConcentricEqKnob (juce::AudioProcessorValueTreeState& apvtsRef,
+                                            const juce::String& titleText,
+                                            const juce::String& unitText,
+                                            const juce::String& gainParamId,
+                                            const juce::String& freqParamId,
+                                            const juce::StringArray& freqLabelsList)
+    : title (titleText), unitLabel (unitText), freqLabels (freqLabelsList)
+{
+    if (auto* gp = apvtsRef.getParameter (gainParamId))
+    {
+        gainAtt = std::make_unique<juce::ParameterAttachment> (*gp, [this] (float v)
+        {
+            gainDb = std::clamp (v, -12.0f, 12.0f);
+            repaint();
+        });
+        gainAtt->sendInitialUpdate();
+    }
+
+    if (auto* fp = apvtsRef.getParameter (freqParamId))
+    {
+        freqAtt = std::make_unique<juce::ParameterAttachment> (*fp, [this] (float v)
+        {
+            const int maxIdx = std::max (0, freqLabels.size() - 1);
+            freqIdx = std::clamp (static_cast<int> (std::round (v)), 0, maxIdx);
+            repaint();
+        });
+        freqAtt->sendInitialUpdate();
+    }
+}
+
+juce::Point<float> DualConcentricEqKnob::getDialCentre() const noexcept
+{
+    auto b = getLocalBounds().toFloat();
+    b.removeFromTop (14.0f);
+    b.removeFromBottom (18.0f);
+    return { b.getCentreX(), b.getCentreY() + 2.0f };
+}
+
+float DualConcentricEqKnob::getOuterRadius() const noexcept { return 34.0f; }
+float DualConcentricEqKnob::getInnerRadius() const noexcept { return 21.5f; }
+
+float DualConcentricEqKnob::freqIndexToAngle (int idx) const noexcept
+{
+    const int n = std::max (1, freqLabels.size());
+    if (n == 1) return 0.0f;
+    // Arco superior limpio (-125 deg .. +125 deg) para que los textos no se pisen abajo
+    const float span = (n == 3) ? 1.85f : 2.18f;
+    const float frac = static_cast<float> (std::clamp (idx, 0, n - 1)) / static_cast<float> (n - 1);
+    return -span + frac * (2.0f * span);
+}
+
+int DualConcentricEqKnob::findClickedFreqLabel (juce::Point<float> pt) const noexcept
+{
+    const auto c = getDialCentre();
+    const float outerR = getOuterRadius();
+    for (int i = 0; i < freqLabels.size(); ++i)
+    {
+        const float a = freqIndexToAngle (i);
+        const float lx = c.x + std::sin (a) * (outerR + 17.5f);
+        const float ly = c.y - std::cos (a) * (outerR + 15.5f);
+        if (juce::Rectangle<float> (lx - 18.0f, ly - 9.0f, 36.0f, 18.0f).contains (pt))
+            return i;
+    }
+    return -1;
+}
+
+void DualConcentricEqKnob::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xffe5b05c));
+    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
+    g.drawText (title, b.removeFromTop (14.0f), juce::Justification::centred);
+
+    auto readoutArea = b.removeFromBottom (18.0f);
+    const auto c = getDialCentre();
+    const float outerR = getOuterRadius();
+    const float innerR = getInnerRadius();
+
+    // 1. Marcas de frecuencia serigrafiadas directo sobre el chasis
+    g.setFont (juce::Font (juce::FontOptions (8.2f).withStyle ("Bold")));
+    for (int i = 0; i < freqLabels.size(); ++i)
+    {
+        const float a = freqIndexToAngle (i);
+        const float sn = std::sin (a), cs = -std::cos (a);
+        const bool isSel = (i == freqIdx);
+
+        g.setColour (isSel ? juce::Colour (0xffffc966) : juce::Colour (0xff8a7a64));
+        const float dotR = isSel ? 2.1f : 1.4f;
+        g.fillEllipse (c.x + sn * (outerR + 6.0f) - dotR, c.y + cs * (outerR + 6.0f) - dotR, dotR * 2.0f, dotR * 2.0f);
+
+        const float lx = c.x + sn * (outerR + 18.0f);
+        const float ly = c.y + cs * (outerR + 15.5f);
+        g.setColour (isSel ? juce::Colour (0xfffff4dc) : juce::Colour (0xffc2b197));
+        g.drawText (freqLabels[i], juce::Rectangle<float> (lx - 18.0f, ly - 6.0f, 36.0f, 12.0f), juce::Justification::centred);
+    }
+
+    // 2. Anillo exterior estriado (Selector de Frecuencia de pasos fijos estilo Neve 1073)
+    g.setColour (juce::Colours::black.withAlpha (0.52f));
+    g.fillEllipse (c.x - outerR + 1.0f, c.y - outerR + 3.0f, outerR * 2.0f, outerR * 2.0f);
+
+    juce::ColourGradient outerGrad (juce::Colour (0xff564e44), c.x - outerR * 0.55f, c.y - outerR * 0.55f,
+                                    juce::Colour (0xff1a1612), c.x + outerR * 0.65f, c.y + outerR * 0.65f, true);
+    g.setGradientFill (outerGrad);
+    g.fillEllipse (c.x - outerR, c.y - outerR, outerR * 2.0f, outerR * 2.0f);
+
+    // Estriado metalico del anillo selector
+    constexpr int numNotches = 24;
+    for (int k = 0; k < numNotches; ++k)
+    {
+        const float a = static_cast<float> (k) * (juce::MathConstants<float>::twoPi / static_cast<float> (numNotches));
+        const float cs = std::cos (a), sn = std::sin (a);
+        g.setColour ((std::cos (a + 2.35f) > 0.0f) ? juce::Colours::white.withAlpha (0.14f) : juce::Colours::black.withAlpha (0.35f));
+        g.drawLine (c.x + cs * (innerR + 2.0f), c.y + sn * (innerR + 2.0f),
+                    c.x + cs * (outerR - 1.5f), c.y + sn * (outerR - 1.5f), 1.4f);
+    }
+
+    const bool outerLit = (hoverTarget == DragTarget::OuterFreq || dragTarget == DragTarget::OuterFreq);
+    g.setColour (outerLit ? juce::Colour (0xffffc866) : juce::Colour (0xff8c785c));
+    g.drawEllipse (c.x - outerR, c.y - outerR, outerR * 2.0f, outerR * 2.0f, outerLit ? 1.5f : 1.0f);
+
+    // Aleta / flecha indicadora fisica del anillo de frecuencia
+    const float freqAngle = freqIndexToAngle (freqIdx);
+    juce::Path fin;
+    fin.addRoundedRectangle (-2.8f, -outerR - 3.2f, 5.6f, 11.5f, 2.0f);
+    fin.applyTransform (juce::AffineTransform::rotation (freqAngle).translated (c.x, c.y));
+    g.setColour (juce::Colour (0xff2c241c));
+    g.fillPath (fin);
+    g.setColour (juce::Colour (0xffe8b866));
+    g.strokePath (fin, juce::PathStrokeType (1.0f));
+
+    juce::Path finLine;
+    finLine.addRoundedRectangle (-0.75f, -outerR - 2.0f, 1.5f, 7.5f, 0.7f);
+    finLine.applyTransform (juce::AffineTransform::rotation (freqAngle).translated (c.x, c.y));
+    g.setColour (juce::Colour (0xfffff3d6));
+    g.fillPath (finLine);
+
+    // 3. Perilla interior de ganancia en bronce torneado 2x
+    const int innerDiam = static_cast<int> (std::round (innerR * 2.0f));
+    const auto& capImg = assets->getOrCreateKnobCapCache (innerDiam, StudioKnobStyle::EqInnerBrass);
+    const float drawSz = static_cast<float> (innerDiam) + 12.0f;
+    g.drawImage (capImg, juce::Rectangle<float> (c.x - drawSz * 0.5f, c.y - drawSz * 0.5f, drawSz, drawSz),
+                 juce::RectanglePlacement::stretchToFit);
+
+    const bool innerLit = (hoverTarget == DragTarget::InnerGain || dragTarget == DragTarget::InnerGain);
+    if (innerLit)
+    {
+        g.setColour (juce::Colour (0xffffd685).withAlpha (0.85f));
+        g.drawEllipse (c.x - innerR, c.y - innerR, innerR * 2.0f, innerR * 2.0f, 1.3f);
+    }
+
+    // Indicador de ganancia (-12..+12 dB -> -135 deg .. +135 deg)
+    constexpr float gainStart = -2.3561945f;
+    constexpr float gainEnd   =  2.3561945f;
+    const float gainNorm  = std::clamp ((gainDb + 12.0f) / 24.0f, 0.0f, 1.0f);
+    const float gainAngle = gainStart + gainNorm * (gainEnd - gainStart);
+
+    juce::Path gPtr;
+    gPtr.addRoundedRectangle (-1.4f, -innerR * 0.86f, 2.8f, innerR * 0.52f, 1.1f);
+    gPtr.applyTransform (juce::AffineTransform::rotation (gainAngle).translated (c.x, c.y));
+    g.setColour (juce::Colour (0xff1a130c));
+    g.fillPath (gPtr);
+
+    juce::Path gTip;
+    gTip.addRoundedRectangle (-0.7f, -innerR * 0.82f, 1.4f, innerR * 0.34f, 0.6f);
+    gTip.applyTransform (juce::AffineTransform::rotation (gainAngle).translated (c.x, c.y));
+    g.setColour (std::abs (gainDb) < 0.05f ? juce::Colour (0xfffdf3df) : juce::Colour (0xffffd67a));
+    g.fillPath (gTip);
+
+    // 4. Lectura compacta inferior (ej. "+1.8 dB | 1.6k")
+    const juce::String signStr = (gainDb > 0.04f ? "+" : "");
+    const juce::String freqTxt = (freqIdx >= 0 && freqIdx < freqLabels.size()) ? freqLabels[freqIdx] : "";
+    const juce::String readout = signStr + juce::String (gainDb, 1) + " dB  |  " + freqTxt + (freqTxt.contains ("k") ? "Hz" : (" " + unitLabel));
+    g.setColour (juce::Colour (0xffe0d1b8));
+    g.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
+    g.drawText (readout, readoutArea, juce::Justification::centred);
+}
+
+void DualConcentricEqKnob::mouseMove (const juce::MouseEvent& e)
+{
+    const float d = e.position.getDistanceFrom (getDialCentre());
+    DragTarget next = DragTarget::None;
+    if (d <= getInnerRadius() + 1.5f)
+        next = DragTarget::InnerGain;
+    else if (d <= getOuterRadius() + 6.0f || findClickedFreqLabel (e.position) >= 0)
+        next = DragTarget::OuterFreq;
+
+    if (next != hoverTarget)
+    {
+        hoverTarget = next;
+        setMouseCursor (hoverTarget != DragTarget::None ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void DualConcentricEqKnob::mouseExit (const juce::MouseEvent&)
+{
+    hoverTarget = DragTarget::None;
+    setMouseCursor (juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+void DualConcentricEqKnob::mouseDown (const juce::MouseEvent& e)
+{
+    // 1. Clic directo sobre cualquier etiqueta de frecuencia serigrafiada -> salto inmediato!
+    const int clickedLbl = findClickedFreqLabel (e.position);
+    if (clickedLbl >= 0 && freqAtt)
+    {
+        freqAtt->setValueAsCompleteGesture (static_cast<float> (clickedLbl));
+        return;
+    }
+
+    const float d = e.position.getDistanceFrom (getDialCentre());
+    dragStartX = e.position.x;
+    dragStartY = e.position.y;
+
+    if (d <= getInnerRadius() + 1.5f)
+    {
+        if (! gainAtt) return;
+        dragTarget = DragTarget::InnerGain;
+        dragStartGain = gainDb;
+        gainAtt->beginGesture();
+    }
+    else if (d <= getOuterRadius() + 8.0f)
+    {
+        if (! freqAtt) return;
+        dragTarget = DragTarget::OuterFreq;
+        dragStartFreq = freqIdx;
+        freqAtt->beginGesture();
+    }
+    repaint();
+}
+
+void DualConcentricEqKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragTarget == DragTarget::InnerGain && gainAtt)
+    {
+        // Peso analogico pesado (420 px recorrido total -> control quirurgico de 0.1 dB)
+        const float sens = e.mods.isShiftDown() ? 920.0f : 420.0f;
+        const float deltaDb = ((dragStartY - e.position.y) / sens) * 24.0f;
+        float nextDb = std::clamp (dragStartGain + deltaDb, -12.0f, 12.0f);
+        if (std::abs (nextDb) < 0.14f) nextDb = 0.0f; // Micro-detent suave en 0.0 dB
+        gainAtt->setValueAsPartOfGesture (nextDb);
+    }
+    else if (dragTarget == DragTarget::OuterFreq && freqAtt)
+    {
+        const float deltaPx = (e.position.x - dragStartX) + (dragStartY - e.position.y);
+        const int step = static_cast<int> (std::round (deltaPx / 26.0f));
+        const int maxIdx = std::max (0, freqLabels.size() - 1);
+        const int nextIdx = std::clamp (dragStartFreq + step, 0, maxIdx);
+        if (nextIdx != freqIdx)
+            freqAtt->setValueAsPartOfGesture (static_cast<float> (nextIdx));
+    }
+}
+
+void DualConcentricEqKnob::mouseUp (const juce::MouseEvent&)
+{
+    if (dragTarget == DragTarget::InnerGain && gainAtt)
+        gainAtt->endGesture();
+    else if (dragTarget == DragTarget::OuterFreq && freqAtt)
+        freqAtt->endGesture();
+
+    dragTarget = DragTarget::None;
+    repaint();
+}
+
+void DualConcentricEqKnob::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const float d = e.position.getDistanceFrom (getDialCentre());
+    if (d <= getInnerRadius() + 2.0f && gainAtt)
+        gainAtt->setValueAsCompleteGesture (0.0f);
+}
+
+void DualConcentricEqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (std::abs (wheel.deltaY) < 1e-4f) return;
+    const float d = e.position.getDistanceFrom (getDialCentre());
+    if (d <= getInnerRadius() + 1.5f && gainAtt)
+    {
+        const float step = (wheel.deltaY > 0.0f ? 0.4f : -0.4f);
+        gainAtt->setValueAsCompleteGesture (std::clamp (gainDb + step, -12.0f, 12.0f));
+    }
+    else if (freqAtt)
+    {
+        const int maxIdx = std::max (0, freqLabels.size() - 1);
+        const int step = (wheel.deltaY > 0.0f ? 1 : -1);
+        freqAtt->setValueAsCompleteGesture (static_cast<float> (std::clamp (freqIdx + step, 0, maxIdx)));
+    }
+}
+
+//==============================================================================
+// CeilingFanOverlay (Proyeccion 3D eliptica en viga del techo — < 0.3% GPU!)
+//==============================================================================
+CeilingFanOverlay::CeilingFanOverlay (juce::AudioProcessorValueTreeState& apvtsRef)
+    : apvts (apvtsRef)
+{
+    pFanSpeed = apvts.getRawParameterValue ("fanSpeed");
+    pRoomOn   = apvts.getRawParameterValue ("roomOn");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip ("Ceiling Fan (Click to cycle OFF / SLOW / MED / FAST — Acoustic Doppler & Swirl on Mics 2-4)");
+    startTimerHz (20);
+}
+
+void CeilingFanOverlay::timerCallback()
+{
+    if (! isShowing())
+        return;
+
+    const bool roomOn = (pRoomOn == nullptr) || (pRoomOn->load (std::memory_order_relaxed) >= 0.5f);
+    const int spd = roomOn && (pFanSpeed != nullptr)
+        ? std::clamp (static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)), 0, 3)
+        : 0;
+
+    static constexpr std::array<float, 4> visHzTbl { 0.0f, 0.55f, 1.55f, 3.60f };
+    const float targetHz = visHzTbl[static_cast<size_t> (spd)];
+
+    if (targetHz < 0.01f && visualHz < 0.015f)
+    {
+        visualHz = 0.0f;
+        return; // 0% GPU cuando el ventilador esta detenido!
+    }
+
+    const float accel = (targetHz > visualHz) ? 0.10f : 0.07f;
+    visualHz += accel * (targetHz - visualHz);
+    bladeAngle += visualHz * (juce::MathConstants<float>::twoPi / 20.0f);
+    if (bladeAngle >= juce::MathConstants<float>::twoPi)
+        bladeAngle -= juce::MathConstants<float>::twoPi;
+
+    repaint();
+}
+
+void CeilingFanOverlay::mouseEnter (const juce::MouseEvent&) { hovered = true;  repaint(); }
+void CeilingFanOverlay::mouseExit  (const juce::MouseEvent&) { hovered = false; repaint(); }
+
+void CeilingFanOverlay::mouseDown (const juce::MouseEvent&)
+{
+    if (auto* p = apvts.getParameter ("fanSpeed"))
+    {
+        const int cur = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+        const int next = (cur + 1) % 4;
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (next)));
+        p->endChangeGesture();
+        repaint();
+    }
+}
+
+void CeilingFanOverlay::paint (juce::Graphics& g)
+{
+    const bool roomOn = (pRoomOn == nullptr) || (pRoomOn->load (std::memory_order_relaxed) >= 0.5f);
+    const int spd = (pFanSpeed != nullptr)
+        ? std::clamp (static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)), 0, 3)
+        : 0;
+
+    const float alpha = roomOn ? 0.94f : 0.32f;
+    const float w = static_cast<float> (getWidth());
+    const float h = static_cast<float> (getHeight());
+    const float cx = w * 0.5f;
+    const float hubY = h * 0.54f;
+    const float rx = w * 0.44f;
+    const float ry = h * 0.25f;
+
+    // 1. Soporte de techo y tubo vertical de bronce envejecido
+    g.setColour (juce::Colour (0xff2e2116).withAlpha (alpha));
+    g.fillRoundedRectangle (cx - 10.0f, 0.0f, 20.0f, 5.5f, 2.5f);
+    g.setColour (juce::Colour (0xffa8824c).withAlpha (0.85f * alpha));
+    g.drawRoundedRectangle (cx - 10.0f, 0.0f, 20.0f, 5.5f, 2.5f, 0.8f);
+
+    g.setColour (juce::Colour (0xff4d3922).withAlpha (alpha));
+    g.fillRect (cx - 2.2f, 5.0f, 4.4f, hubY - 10.0f);
+    g.setColour (juce::Colour (0xffd4a962).withAlpha (0.70f * alpha));
+    g.drawVerticalLine (static_cast<int> (cx - 1.0f), 5.0f, hubY - 5.0f);
+
+    // Helper para dibujar 1 aspa proyectada en perspectiva 3D eliptica real
+    auto drawBlade = [&] (float ang, float extraAlpha)
+    {
+        const float ca = std::cos (ang);
+        const float sa = std::sin (ang);
+        const float tipX = cx + ca * rx;
+        const float tipY = hubY + sa * ry;
+
+        // Vector perpendicular en perspectiva para dar ancho real al aspa de madera
+        const float pAng = ang + juce::MathConstants<float>::halfPi;
+        const float halfWRoot = 3.2f;
+        const float halfWTip  = 5.8f;
+        const float dxR = std::cos (pAng) * halfWRoot;
+        const float dyR = std::sin (pAng) * halfWRoot * 0.34f;
+        const float dxT = std::cos (pAng) * halfWTip;
+        const float dyT = std::sin (pAng) * halfWTip * 0.34f;
+
+        const float rootX = cx + ca * 9.0f;
+        const float rootY = hubY + sa * 2.5f;
+
+        juce::Path blade;
+        blade.startNewSubPath (rootX - dxR, rootY - dyR);
+        blade.lineTo (tipX - dxT, tipY - dyT);
+        blade.quadraticTo (tipX + ca * 2.8f, tipY + sa * 0.8f, tipX + dxT, tipY + dyT);
+        blade.lineTo (rootX + dxR, rootY + dyR);
+        blade.closeSubPath();
+
+        // Iluminacion segun profundidad (aspa delantera ligeramente mas calida que la trasera)
+        const float depthShade = 0.5f + 0.5f * sa;
+        const auto woodCol = juce::Colour (0xff4a2d19).interpolatedWith (juce::Colour (0xff784c2b), depthShade);
+        g.setColour (woodCol.withAlpha (alpha * extraAlpha));
+        g.fillPath (blade);
+
+        g.setColour (juce::Colour (0xff24140a).withAlpha (0.75f * alpha * extraAlpha));
+        g.strokePath (blade, juce::PathStrokeType (0.85f));
+
+        // Herraje de bronce uniendo motor y aspa
+        g.setColour (juce::Colour (0xffb88e4e).withAlpha (0.85f * alpha * extraAlpha));
+        g.drawLine (cx + ca * 6.5f, hubY + sa * 1.8f, cx + ca * 15.0f, hubY + sa * 4.2f, 1.8f);
+    };
+
+    // Motion-blur sutil cuando gira rapido (FAST)
+    if (visualHz > 2.0f && roomOn)
+    {
+        for (int k = 0; k < 4; ++k)
+        {
+            const float a = bladeAngle - 0.24f + static_cast<float> (k) * juce::MathConstants<float>::halfPi;
+            drawBlade (a, 0.22f);
+        }
+    }
+
+    // 2. Aspas traseras (sin < 0) detras del motor
+    for (int k = 0; k < 4; ++k)
+    {
+        const float a = bladeAngle + static_cast<float> (k) * juce::MathConstants<float>::halfPi;
+        if (std::sin (a) < 0.0f)
+            drawBlade (a, 0.90f);
+    }
+
+    // 3. Carcasa de motor central de bronce vintage
+    juce::ColourGradient motor (juce::Colour (0xffcfa25a), cx - 5.0f, hubY - 5.0f,
+                                juce::Colour (0xff3a2713), cx + 8.0f, hubY + 6.0f, true);
+    g.setGradientFill (motor);
+    g.fillEllipse (cx - 12.5f, hubY - 5.5f, 25.0f, 11.5f);
+    g.setColour (hovered ? juce::Colour (0xffffd685) : juce::Colour (0xff8a6938));
+    g.drawEllipse (cx - 12.5f, hubY - 5.5f, 25.0f, 11.5f, hovered ? 1.3f : 0.9f);
+
+    // Remate inferior del eje
+    g.setColour (juce::Colour (0xff593f1e).withAlpha (alpha));
+    g.fillEllipse (cx - 5.5f, hubY + 2.5f, 11.0f, 6.0f);
+    g.setColour (juce::Colour (0xffd6ac65).withAlpha (0.8f * alpha));
+    g.drawEllipse (cx - 5.5f, hubY + 2.5f, 11.0f, 6.0f, 0.8f);
+
+    // 4. Aspas delanteras (sin >= 0) delante del motor
+    for (int k = 0; k < 4; ++k)
+    {
+        const float a = bladeAngle + static_cast<float> (k) * juce::MathConstants<float>::halfPi;
+        if (std::sin (a) >= 0.0f)
+            drawBlade (a, 1.0f);
+    }
+
+    // Halo sutil ambar al pasar el mouse o cuando esta girando
+    if (hovered || (spd > 0 && roomOn))
+    {
+        const float glowA = hovered ? 0.28f : 0.10f;
+        g.setColour (juce::Colour (0xffffbe55).withAlpha (glowA));
+        g.fillEllipse (cx - 16.0f, hubY - 8.0f, 32.0f, 16.0f);
+    }
+}
+
+//==============================================================================
 // AnalogVuMeter (Caratula 2x cacheada + pausa automatica si esta oculto)
 //==============================================================================
 AnalogVuMeter::AnalogVuMeter (BenBocazStudioProProcessor& proc) : processor (proc)
@@ -748,9 +1425,10 @@ void AnalogVuMeter::paint (juce::Graphics& g)
 // Studio4MicStagePad (Opaco + Punteros cacheados + 15 Hz + pausa si esta oculto)
 //==============================================================================
 Studio4MicStagePad::Studio4MicStagePad (BenBocazStudioProProcessor& proc)
-    : processor (proc), apvts (proc.apvts)
+    : processor (proc), apvts (proc.apvts), fanOverlay (proc.apvts)
 {
     setOpaque (true);
+    addAndMakeVisible (fanOverlay);
 
     pRoomOn      = apvts.getRawParameterValue ("roomOn");
     pPhaseAlign  = apvts.getRawParameterValue ("phaseAlign");
@@ -1061,33 +1739,33 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
     };
 
     static const std::array<juce::String, 7> bodies {
-        "1. Single Mic Anchor: 1:MAIN Mono centered close, ROOM PAIR & FAR at 0.\n"
-        "2. Room & Depth: 1:MAIN close + 2:ROOM PAIR at mid distance for natural air.\n"
-        "3. Wide Hall Depth: Move 1:MAIN back + enable LINK 3+4 with FAR L/R.",
+        "1. Proximity Effect: Drag 1:MAIN closer for warm bass, farther for air.\n"
+        "2. Clean Bloom: Raise ROOM ATTACK so Mics 2-4 swell behind consonants.\n"
+        "3. Haas / Comb: Turn PHASE SAFE OFF + move FAR L/R for physical width.",
 
-        "1. Coincident Overhead: 1:MAIN X-Y centered for punchy kit focus.\n"
-        "2. Studio Room Punch: 2:ROOM PAIR with PAIR WIDE open for cymbals.\n"
-        "3. Huge Live Room: Add LINK 3+4 (FAR L/R) + Parallel Crush on Room Mics.",
+        "1. Bonham / Volcano: PHASE SAFE OFF + FAR L/R back + PAR CRUSH on Room.\n"
+        "2. Transient-Safe Room: Raise ROOM ATTACK to keep snare punch dry.\n"
+        "3. Psych Room: Click the Ceiling Fan (MED/FAST) to swirl overhead cymbals.",
 
-        "1. Single Acoustic Photo: 1:MAIN X-Y centered at medium distance.\n"
-        "2. Wood Width: 1:MAIN anchor + 2:ROOM PAIR spaced for warmth.\n"
-        "3. Deep Hall Tail: 1:MAIN + LINK 3+4 (FAR L/R) wide at the sides.",
+        "1. Synths & Keys: Click Ceiling Fan (SLOW/FAST) for Leslie Doppler swirl.\n"
+        "2. Bass Synth Safe: Keep 1:MAIN Mono + DE-MUD ON; Fan protects <140 Hz!\n"
+        "3. Blumlein Stereo: Mute 1:MAIN and push 2:ROOM PAIR (Figure-8) wide.",
 
-        "1. Reference Focus: 1:MAIN centered to capture direct speaker punch.\n"
-        "2. Controlled Room: 1:MAIN X-Y + 2:ROOM PAIR low for natural wall bounce.\n"
-        "3. Wide Stage: Push 2:ROOM PAIR + LINK 3+4 (FAR L/R) for lush spread.",
+        "1. Swedien Synth Re-Mic: Play synths thru Altec 604 or NS-10M in room.\n"
+        "2. 3D Song Listening: Drop on Stereo Out with EQ/Comp bypassed.\n"
+        "3. Wide Monitors: Open 2:ROOM PAIR + LINK 3+4 for lush cedar air.",
 
-        "1. Cone Edge Bite: 1:MAIN Mono close & centered for tight riffs.\n"
-        "2. Cab + Room Air: 1:MAIN close + 2:ROOM PAIR for organic wood body.\n"
-        "3. Symmetrical Depth: Enable LINK 3+4 with FAR L/R mirrored.",
+        "1. On-Axis vs Off-Axis: Drag 1:MAIN sideways to soften speaker cone bite.\n"
+        "2. Haas Wall: PHASE SAFE OFF, 1:MAIN Left + 4:FAR R at ~16 ms distance.\n"
+        "3. Comb Phaser: Put 2:ROOM PAIR close (~2.5 ms) with PHASE SAFE OFF.",
 
-        "1. Stereo Cab Capture: 1:MAIN X-Y centered to preserve chorus/delay.\n"
-        "2. Wide Pair Stage: 2:ROOM PAIR with PAIR WIDE open on both cabs.\n"
-        "3. Huge Live Wall: Add LINK 3+4 (FAR L/R) + Chamber 3 for 3D width.",
+        "1. Dual Cab Wall: MAIN STEREO X-Y centered + 2:ROOM PAIR wide.\n"
+        "2. Shoegaze Bloom: Raise ROOM ATTACK + Ceiling Fan MED + Chamber 8.\n"
+        "3. EQ Dual Rings: Drag center for Gain (dB), outer ring for Freq (Hz).",
 
-        "1. Sub Core Anchor: 1:MAIN Mono close/center, ambient mics low.\n"
-        "2. Growl + Wood Body: 1:MAIN + 2:ROOM PAIR with EQ HPF around 40-50Hz.\n"
-        "3. Warm Room Weight: Subtle LINK 3+4 (FAR L/R) with PHASE SAFE locked."
+        "1. Sub Anchor: Keep 1:MAIN Mono close/center + Pultec 60 Hz boost.\n"
+        "2. Wide Top Safe: DE-MUD ON keeps subs mono while room opens mids.\n"
+        "3. Re-Amp Bass Synth: Drive Neve + 1176 to glue synth bass into wood."
     };
 
     const size_t idx = static_cast<size_t> (std::clamp (sourceIdx, 0, 6));
@@ -1100,6 +1778,13 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
     g.setColour (juce::Colour (0xffe8dcc6));
     g.setFont (juce::Font (juce::FontOptions (8.7f)));
     g.drawFittedText (bodies[idx], inner.toNearestInt(), juce::Justification::topLeft, 9);
+}
+
+void Studio4MicStagePad::resized()
+{
+    const int fanW = std::clamp (getWidth() / 4, 136, 210);
+    const int fanH = std::clamp (getHeight() / 7, 44, 64);
+    fanOverlay.setBounds ((getWidth() - fanW) / 2, 18, fanW, fanH);
 }
 
 void Studio4MicStagePad::paint (juce::Graphics& g)
@@ -1477,14 +2162,19 @@ void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 // BenBocazStudioProEditor
 //==============================================================================
 BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p)
+    : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p),
+      eqHpfKnob      (p.apvts),
+      eqLowDualKnob  (p.apvts, "LOW",  "Hz",  "eqLow",  "eqLowFreq",  { "60", "110", "220" }),
+      eqMidDualKnob  (p.apvts, "MID",  "Hz",  "eqMid",  "eqMidFreq",  { "350", "700", "1.6k", "3.2k", "4.8k" }),
+      eqHighDualKnob (p.apvts, "HIGH", "kHz", "eqHigh", "eqHighFreq", { "10", "12", "16" })
 {
     setOpaque (true);
     setLookAndFeel (&rusticLAF);
     setSize (1260, 790);
 
-    pMode   = audioProcessor.apvts.getRawParameterValue ("mode");
-    pSource = audioProcessor.apvts.getRawParameterValue ("source");
+    pMode     = audioProcessor.apvts.getRawParameterValue ("mode");
+    pSource   = audioProcessor.apvts.getRawParameterValue ("source");
+    pFanSpeed = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -1497,20 +2187,46 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (presetLbl);
 
     presetBox.addItemList ({
-        "01. Studio A - Lead Vocal Pro",
-        "02. Studio A - Drum Room Punch",
-        "03. Studio A - Live Ensemble",
-        "04. Studio B - Intimate Dry Vocal",
-        "05. Studio B - Tight Drum Booth",
-        "06. Studio B - NS-10 Swedien Re-Mic",
-        "07. Studio A - Altec 604 Re-Mic",
-        "08. Volcano - Epic Arena Drums",
-        "09. Volcano - Cinematic Choir / Strings",
-        "10. Guitar Cab Mono - Vintage Crunch",
-        "11. Guitar Cab Stereo - Wide Shoegaze",
-        "12. Bass Amp - Warm Studio Low End",
-        "13. Vocal Tight Doubler (Haas L/R)",
-        "14. Chorus Wide Loose (Organic Room)"
+        "01. Vocal - Studio A Lead Pro",
+        "02. Vocal - Studio B Intimate Dry",
+        "03. Vocal - Mod SM7B to Sony C-800G",
+        "04. Vocal - Tight Haas Doubler (L/R)",
+        "05. Vocal - Wide Chorus + Room Bloom",
+        "06. Vocal - 1176 Vocal Slam (Upfront)",
+        "07. Vocal - Backing Vocals Bus Spread",
+        "08. Creative - Vocal Thru Mono Guitar Cab",
+        "09. Synth - Analog Room Depth (Ensemble)",
+        "10. Synth - Pad Ceiling Fan Swirl (Slow)",
+        "11. Synth/Keys - Rhodes Leslie Fan (Fast)",
+        "12. Synth - Arpeggio Haas 3D Widener",
+        "13. Synth - Distance Phaser / Comb Room",
+        "14. Synth - Swedien Altec 604 Re-Mic",
+        "15. Synth - Swedien NS-10M Punch",
+        "16. Piano - Creative Fan Swirl Chamber",
+        "17. Bass Synth - Sub Anchor + Wide Top",
+        "18. Bass Synth - Re-Amped Bass Cab Grit",
+        "19. Bass Synth - Club Wedge (Volcano)",
+        "20. Bass Guitar - Warm Motown (Pultec)",
+        "21. Bass Guitar - Rock Growl & Wood",
+        "22. Guitar - On-Axis Cone Center (Bite)",
+        "23. Guitar - Off-Axis Edge (Smooth)",
+        "24. Guitar - Close + Room Blend (70s)",
+        "25. Guitar - Jimmy Page Distance (Volcano)",
+        "26. Guitar - Mono to Stereo Haas Wall",
+        "27. Guitar - Distance Comb / Hollow Phase",
+        "28. Guitar - Out-of-Phase Indie / Funk",
+        "29. Guitar Stereo - Dual Cab Studio Wall",
+        "30. Guitar Stereo - Shoegaze Fan Bloom",
+        "31. Drums - Studio A Room Punch",
+        "32. Drums - Studio B 70s Dead Booth",
+        "33. Drums - Volcano Bonham Epic Hall",
+        "34. Drums - Glyn Johns Asymmetric Kit",
+        "35. Drums - Transient-Safe Room Bloom",
+        "36. Creative - Drums Thru Mono Guitar Cab",
+        "37. Creative - Psych Fan Drum Room",
+        "38. 3D Song Listening - Studio A (Altec)",
+        "39. 3D Song Listening - Studio B (NS-10M)",
+        "40. Aux 100% Wet - Abbey Road Chamber 3"
     }, 1);
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
@@ -1581,6 +2297,20 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (phaseAlignBtn);
     addAndMakeVisible (phaseInvBtn);
     addAndMakeVisible (vocalModBtn);
+    fanCycleBtn.setClickingTogglesState (false);
+    fanCycleBtn.onClick = [this]
+    {
+        if (auto* p = audioProcessor.apvts.getParameter ("fanSpeed"))
+        {
+            const int cur  = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+            const int next = (cur + 1) % 4;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (static_cast<float> (next)));
+            p->endChangeGesture();
+            updateFanButtonUI (next);
+        }
+    };
+    addAndMakeVisible (fanCycleBtn);
     addAndMakeVisible (roomDeMudBtn);
     addAndMakeVisible (mainStereoBtn);
     addAndMakeVisible (roomOnBtn);
@@ -1623,12 +2353,10 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber" }, parRouteLbl, "PAR ROUTE");
 
-    eqLowFreqBox.addItemList  ({ "60 Hz", "110 Hz", "220 Hz" }, 1);
-    eqMidFreqBox.addItemList  ({ "350 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz" }, 1);
-    eqHighFreqBox.addItemList ({ "10 kHz", "12 kHz", "16 kHz" }, 1);
-    addAndMakeVisible (eqLowFreqBox);
-    addAndMakeVisible (eqMidFreqBox);
-    addAndMakeVisible (eqHighFreqBox);
+    addAndMakeVisible (eqHpfKnob);
+    addAndMakeVisible (eqLowDualKnob);
+    addAndMakeVisible (eqMidDualKnob);
+    addAndMakeVisible (eqHighDualKnob);
 
     setupKnob (vocalInSlider,    vocalInLbl,    "MIC IN");
     setupKnob (vocalOutSlider,   vocalOutLbl,   "MIC OUT");
@@ -1684,22 +2412,21 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     mic3GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (2, 3, mic3GainSlider, mic4GainSlider); };
     mic4GainSlider.onValueChange = [this, syncFarGain] { syncFarGain (3, 2, mic4GainSlider, mic3GainSlider); };
 
-    setupKnob (pairWidthSlider,  pairWidthLbl,  "PAIR WIDE");
-    setupKnob (deccaWidthSlider, deccaWidthLbl, "AIR / TAIL");
-    setupKnob (chMixSlider,      chMixLbl,      "SEND");
-    setupKnob (chDecaySlider,    chDecayLbl,    "DECAY");
-    setupKnob (chPreSlider,      chPreLbl,      "PRE-DELAY");
-    setupKnob (chWidthSlider,    chWidthLbl,    "WIDTH");
+    setupKnob (pairWidthSlider,  pairWidthLbl,  "PAIR WIDE",   StudioKnobStyle::VintageBrass,  260);
+    setupKnob (roomAttackSlider, roomAttackLbl, "ROOM ATTACK", StudioKnobStyle::VintageBrass,  280);
+    setupKnob (deccaWidthSlider, deccaWidthLbl, "AIR / TAIL",  StudioKnobStyle::VintageBrass,  260);
 
-    setupKnob (eqHpfSlider,      eqHpfLbl,      "HPF");
-    setupKnob (eqLowSlider,      eqLowLbl,      "LOW");
-    setupKnob (eqMidSlider,      eqMidLbl,      "MID");
-    setupKnob (eqHighSlider,     eqHighLbl,     "HIGH");
+    // Zona Echo Chambers: perillas Cobre Envejecido con peso suave (310 px)
+    setupKnob (chMixSlider,      chMixLbl,      "SEND",        StudioKnobStyle::ChamberCopper, 310);
+    setupKnob (chDecaySlider,    chDecayLbl,    "DECAY",       StudioKnobStyle::ChamberCopper, 310);
+    setupKnob (chPreSlider,      chPreLbl,      "PRE-DELAY",   StudioKnobStyle::ChamberCopper, 310);
+    setupKnob (chWidthSlider,    chWidthLbl,    "WIDTH",       StudioKnobStyle::ChamberCopper, 310);
 
-    setupKnob (compThreshSlider, compThreshLbl, "THRESHOLD");
-    setupKnob (compMixSlider,    compMixLbl,    "MIX");
-    setupKnob (parAmtSlider,     parAmtLbl,     "PAR BLEND");
-    setupKnob (outGainSlider,    outGainLbl,    "OUTPUT");
+    // Zona Compresor: perillas Grafito Mate con peso analogico firme (400 px)
+    setupKnob (compThreshSlider, compThreshLbl, "THRESHOLD",   StudioKnobStyle::CompGraphite,  400);
+    setupKnob (compMixSlider,    compMixLbl,    "MIX",         StudioKnobStyle::CompGraphite,  400);
+    setupKnob (parAmtSlider,     parAmtLbl,     "PAR BLEND",   StudioKnobStyle::CompGraphite,  380);
+    setupKnob (outGainSlider,    outGainLbl,    "OUTPUT",      StudioKnobStyle::VintageBrass,  300);
 
     auto& v = audioProcessor.apvts;
     phaseAlignAtt = std::make_unique<ButtonAtt> (v, "phaseAlign", phaseAlignBtn);
@@ -1728,9 +2455,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     chamberAtt    = std::make_unique<ComboAtt> (v, "chamberType", chamberBox);
     eqTypeAtt     = std::make_unique<ComboAtt> (v, "eqType", eqTypeBox);
     eqTubeAtt     = std::make_unique<ComboAtt> (v, "eqTubeModel", eqTubeBox);
-    eqLowFreqAtt  = std::make_unique<ComboAtt> (v, "eqLowFreq", eqLowFreqBox);
-    eqMidFreqAtt  = std::make_unique<ComboAtt> (v, "eqMidFreq", eqMidFreqBox);
-    eqHighFreqAtt = std::make_unique<ComboAtt> (v, "eqHighFreq", eqHighFreqBox);
+
     compAtt       = std::make_unique<ComboAtt> (v, "compType", compBox);
     parRouteAtt   = std::make_unique<ComboAtt> (v, "parCompRoute", parRouteBox);
 
@@ -1767,21 +2492,20 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     mic3GainAtt   = std::make_unique<SliderAtt> (v, "mic3Gain", mic3GainSlider);
     mic4GainAtt   = std::make_unique<SliderAtt> (v, "mic4Gain", mic4GainSlider);
     pairWidthAtt  = std::make_unique<SliderAtt> (v, "pairSpread", pairWidthSlider);
+    roomAttackAtt = std::make_unique<SliderAtt> (v, "roomAttack", roomAttackSlider);
     deccaWidthAtt = std::make_unique<SliderAtt> (v, "roomAirTail", deccaWidthSlider);
     chMixAtt      = std::make_unique<SliderAtt> (v, "chamberMix", chMixSlider);
     chDecayAtt    = std::make_unique<SliderAtt> (v, "chamberDecay", chDecaySlider);
     chPreAtt      = std::make_unique<SliderAtt> (v, "chamberPreDelay", chPreSlider);
     chWidthAtt    = std::make_unique<SliderAtt> (v, "chamberWidth", chWidthSlider);
-    eqHpfAtt      = std::make_unique<SliderAtt> (v, "eqHpf", eqHpfSlider);
-    eqLowAtt      = std::make_unique<SliderAtt> (v, "eqLow", eqLowSlider);
-    eqMidAtt      = std::make_unique<SliderAtt> (v, "eqMid", eqMidSlider);
-    eqHighAtt     = std::make_unique<SliderAtt> (v, "eqHigh", eqHighSlider);
+
     compThreshAtt = std::make_unique<SliderAtt> (v, "compThresh", compThreshSlider);
     compMixAtt    = std::make_unique<SliderAtt> (v, "compMix", compMixSlider);
     parAmtAtt     = std::make_unique<SliderAtt> (v, "parCompAmt", parAmtSlider);
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
     updateSoloButtonsUI();
+    updateFanButtonUI (pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     startTimerHz (12);
 }
@@ -1826,6 +2550,10 @@ void BenBocazStudioProEditor::timerCallback()
     if (modeIdx != lastModeIdx)
         updateModeVisuals (modeIdx);
 
+    const int fanIdx = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+    if (fanIdx != lastFanSpeedIdx)
+        updateFanButtonUI (fanIdx);
+
     const auto curIrName = audioProcessor.getLoadedIRName();
     if (curIrName != lastIrName)
     {
@@ -1838,6 +2566,14 @@ void BenBocazStudioProEditor::updateHqModeButtonText()
 {
     lastHqBtnState = hqModeBtn.getToggleState();
     hqModeBtn.setButtonText (lastHqBtnState ? "MIXING 2x HQ" : "TRACKING 0ms");
+}
+
+void BenBocazStudioProEditor::updateFanButtonUI (int fanSpeedIdx)
+{
+    lastFanSpeedIdx = std::clamp (fanSpeedIdx, 0, 3);
+    static constexpr std::array<const char*, 4> labels { "FAN: OFF", "FAN: SLOW", "FAN: MED", "FAN: FAST" };
+    fanCycleBtn.setButtonText (labels[static_cast<size_t> (lastFanSpeedIdx)]);
+    fanCycleBtn.setToggleState (lastFanSpeedIdx > 0, juce::dontSendNotification);
 }
 
 void BenBocazStudioProEditor::updateModeVisuals (int modeIdx)
@@ -1909,11 +2645,17 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     audioProcessor.setSoloMask (0);
     updateSoloButtonsUI();
+
+    // Clean baseline defaults before applying preset signature
     setParam ("vocalModOn", 0.0f);
+    setParam ("vocalSrcMic", 2.0f);
+    setParam ("vocalTgtMic", 0.0f);
     setParam ("vocalInGain", 0.0f);
     setParam ("vocalOutGain", 0.0f);
     setParam ("roomOn", 1.0f);
     setParam ("roomDeMud", 0.0f);
+    setParam ("fanSpeed", 0.0f);
+    setParam ("roomAttack", 0.0f);
     setParam ("mode", 1.0f);
     setParam ("chainOrder", 0.0f);
     setParam ("phaseAlign", 1.0f);
@@ -1922,6 +2664,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("monitorType", 0.0f);
     setParam ("pairSpread", 1.0f);
     setParam ("roomAirTail", 0.35f);
+    setParam ("chamberOn", 0.0f);
     setParam ("chamberType", 1.0f);
     setParam ("chamberMix", 0.20f);
     setParam ("chamberDecay", 0.72f);
@@ -1931,11 +2674,16 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("parCompAmt", 0.35f);
     setParam ("parCompRoute", 1.0f);
     setParam ("eqOn", 1.0f);
+    setParam ("eqType", 0.0f);
+    setParam ("eqTubeModel", 0.0f);
+    setParam ("consoleDrive", 0.16f);
     setParam ("eqHpf", 20.0f);
     setParam ("eqLowFreq", 1.0f);  setParam ("eqLow", 0.0f);
     setParam ("eqMidFreq", 2.0f);  setParam ("eqMid", 0.0f);
     setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 0.0f);
     setParam ("compOn", 1.0f);
+    setParam ("compType", 1.0f);
+    setParam ("compThresh", -16.0f);
     setParam ("compMix", 1.0f);
     setParam ("compScLink", 1.0f);
     setParam ("compScFilter", 0.0f);
@@ -1944,9 +2692,11 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     switch (idx)
     {
-        case 0: // 01. Studio A - Lead Vocal Pro (LA-2A T4B + 350 Hz Clean + 2x Air + 3D ER)
-            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+        // =====================================================================
+        // A. VOCALS — GRABACION CLASICA, MIXING & CREATIVO (01..08)
+        // =====================================================================
+        case 0: // 01. Vocal - Studio A Lead Pro
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
             setParam ("pairSpread", 1.05f); setParam ("roomAirTail", 0.44f);
             setMics (0.0f, 0.14f, 1.0f, -0.26f, 0.50f, 0.24f, -0.62f, 0.78f, 0.14f, 0.62f, 0.78f, 0.14f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 28.0f);
@@ -1955,33 +2705,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.90f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 1: // 02. Studio A - Drum Room Punch (3D Per-Stand Depth + 350 Hz Box Clean + Par Crush)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.34f);
-            setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.52f, 0.48f, -0.74f, 0.82f, 0.38f, 0.74f, 0.82f, 0.38f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.4f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
-            break;
-
-        case 2: // 03. Studio A - Live Ensemble (Neve 1073 + 16 kHz 2x Air + Mastering Tube)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.10f); setParam ("roomAirTail", 0.52f);
-            setMics (0.0f, 0.26f, 0.92f, 0.0f, 0.58f, 0.44f, -0.68f, 0.84f, 0.32f, 0.68f, 0.84f, 0.32f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.76f); setParam ("chamberPreDelay", 24.0f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.16f);
-            setParam ("eqHpf", 40.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -14.5f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 3: // 04. Studio B - Intimate Dry Vocal (LA-2A T4B + Canyon Tight + 350 Hz Scoop)
+        case 1: // 02. Vocal - Studio B Intimate Dry
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomAirTail", 0.28f);
+            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.28f);
             setMics (0.0f, 0.10f, 1.02f, -0.22f, 0.44f, 0.18f, -0.52f, 0.72f, 0.0f, 0.52f, 0.72f, 0.0f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.13f); setParam ("chamberDecay", 0.50f); setParam ("chamberPreDelay", 18.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f);
@@ -1989,100 +2715,20 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 4: // 05. Studio B - Tight Drum Booth (Canyon Tight 70s Punch + 350 Hz Clean)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.24f);
-            setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.46f, 0.40f, -0.56f, 0.74f, 0.24f, 0.56f, 0.74f, 0.24f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.6f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.34f);
-            break;
-
-        case 5: // 06. Studio B - NS-10 Swedien Re-Mic (Canyon Live + SSL 4000E Clean)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.36f);
-            setMics (0.0f, 0.18f, 0.95f, 0.0f, 0.50f, 0.36f, -0.62f, 0.78f, 0.24f, 0.62f, 0.78f, 0.24f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.15f); setParam ("chamberDecay", 0.66f);
-            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.2f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.70f);
-            break;
-
-        case 6: // 07. Studio A - Altec 604 Re-Mic (Big Monitors + Neve + Mastering Tube)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.46f);
-            setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.56f, 0.40f, -0.70f, 0.84f, 0.30f, 0.70f, 0.84f, 0.30f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.74f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
-            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 7: // 08. Volcano - Epic Arena Drums (20m 3D Depth + 0.42 Floor Calibrated)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.22f); setParam ("roomAirTail", 0.56f);
-            setMics (0.0f, 0.18f, 0.92f, 0.0f, 0.54f, 0.48f, -0.82f, 0.88f, 0.48f, 0.82f, 0.88f, 0.48f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.82f); setParam ("chamberPreDelay", 30.0f);
-            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.5f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
-            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.46f);
-            break;
-
-        case 8: // 09. Volcano - Cinematic Choir / Strings (16 kHz 2x Shimmer + Deep Chamber 5)
-            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.72f);
-            setMics (0.0f, 0.30f, 0.86f, 0.0f, 0.62f, 0.46f, -0.86f, 0.90f, 0.46f, 0.86f, 0.90f, 0.46f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 36.0f); setParam ("chamberWidth", 1.25f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqHpf", 55.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
-            setParam ("compType", 2.0f); setParam ("compThresh", -12.5f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 9: // 10. Guitar Cab Mono - Vintage Crunch (Canyon Live + Neve 1.6 kHz Bite + De-Mud)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("roomAirTail", 0.32f);
-            setMics (0.06f, 0.14f, 1.02f, -0.32f, 0.48f, 0.28f, -0.60f, 0.76f, 0.16f, 0.60f, 0.76f, 0.16f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.56f);
-            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.36f);
-            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.0f);
-            setParam ("compType", 0.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.80f);
-            break;
-
-        case 10: // 11. Guitar Cab Stereo - Wide Shoegaze (350 Hz Clean + LA-2A T4B + Dense Chamber 8)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.25f); setParam ("roomAirTail", 0.60f);
-            setMics (0.0f, 0.22f, 0.94f, 0.0f, 0.54f, 0.38f, -0.78f, 0.84f, 0.36f, 0.78f, 0.84f, 0.36f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.32f); setParam ("chamberDecay", 0.84f); setParam ("chamberWidth", 1.30f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
-            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compScFilter", 1.0f);
-            break;
-
-        case 11: // 12. Bass Amp - Warm Studio Low End (Pultec 60 Hz + 350 Hz Clean + LA-2A T4B)
-            setParam ("chainOrder", 2.0f); setParam ("roomDeMud", 0.0f);
-            setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("roomAirTail", 0.20f);
-            setMics (0.0f, 0.14f, 1.04f, -0.24f, 0.46f, 0.20f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
-            setParam ("chamberOn", 0.0f);
-            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.32f);
-            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.6f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f);
+        case 2: // 03. Vocal - Mod SM7B to Sony C-800G
+            setParam ("vocalModOn", 1.0f); setParam ("vocalSrcMic", 2.0f); setParam ("vocalTgtMic", 0.0f);
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("roomAttack", 0.28f); setParam ("roomAirTail", 0.48f);
+            setMics (0.0f, 0.14f, 1.0f, 0.0f, 0.48f, 0.22f, -0.58f, 0.76f, 0.14f, 0.58f, 0.76f, 0.14f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberPreDelay", 30.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.15f);
+            setParam ("eqHpf", 90.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.5f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 12: // 13. Vocal Tight Doubler (Haas L/R + 350 Hz Clean + LA-2A T4B)
+        case 3: // 04. Vocal - Tight Haas Doubler (L/R Free Delay)
             setParam ("chainOrder", 1.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
-            setParam ("phaseAlign", 0.0f);
+            setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("phaseAlign", 0.0f);
             setParam ("roomAirTail", 0.44f);
             setMics (0.0f, 0.10f, 1.0f, 0.0f, 0.45f, 0.0f, -0.78f, 0.44f, 0.46f, 0.78f, 0.62f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.44f); setParam ("chamberPreDelay", 16.0f);
@@ -2091,16 +2737,356 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
-        case 13: // 14. Chorus Wide Loose (3D Organic Room + 16 kHz 2x Air + LA-2A T4B)
-            setParam ("chainOrder", 0.0f); setParam ("roomDeMud", 1.0f);
-            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("phaseAlign", 0.0f);
-            setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.66f);
-            setMics (0.0f, 0.16f, 0.76f, 0.0f, 0.52f, 0.36f, -0.92f, 0.68f, 0.56f, 0.92f, 0.86f, 0.56f);
-            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.22f); setParam ("chamberDecay", 0.70f); setParam ("chamberWidth", 1.35f);
+        case 4: // 05. Vocal - Wide Chorus + Room Bloom (Room Attack)
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("roomAttack", 0.52f); setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.62f);
+            setMics (0.0f, 0.16f, 0.88f, 0.0f, 0.54f, 0.36f, -0.88f, 0.76f, 0.46f, 0.88f, 0.84f, 0.46f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.74f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
-            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
-            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.55f); setParam ("compScFilter", 1.0f);
+            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.2f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.70f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 5: // 06. Vocal - 1176 Vocal Slam (Upfront Rock/Pop)
+            setParam ("chainOrder", 1.0f); setParam ("source", 0.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("roomAttack", 0.35f);
+            setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.44f, 0.20f, -0.58f, 0.72f, 0.10f, 0.58f, 0.72f, 0.10f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.15f); setParam ("chamberPreDelay", 35.0f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqHpf", 105.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 2.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -26.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.28f);
+            break;
+
+        case 6: // 07. Vocal - Backing Vocals Bus Spread
+            setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.38f); setParam ("roomAttack", 0.32f); setParam ("roomAirTail", 0.58f);
+            setMics (0.0f, 0.32f, 0.72f, 0.0f, 0.56f, 0.46f, -0.90f, 0.80f, 0.44f, 0.90f, 0.80f, 0.44f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberWidth", 1.35f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.12f);
+            setParam ("eqHpf", 160.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.4f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 7: // 08. Creative - Vocal Thru Mono Guitar Cab (Indie / Strokes)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.0f, 0.12f, 1.04f, -0.25f, 0.42f, 0.24f, -0.50f, 0.65f, 0.0f, 0.50f, 0.65f, 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberDecay", 0.48f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.54f);
+            setParam ("eqHpf", 220.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 3.4f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", -2.0f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -25.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        // =====================================================================
+        // B. SYNTHS, PADS & KEYS — ENSEMBLE, FAN & SWEDIEN MONITORS (09..16)
+        // =====================================================================
+        case 8: // 09. Synth - Analog Room Depth (Ensemble)
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("roomAttack", 0.22f); setParam ("pairSpread", 1.18f); setParam ("roomAirTail", 0.52f);
+            setMics (0.0f, 0.22f, 0.94f, 0.0f, 0.54f, 0.42f, -0.72f, 0.80f, 0.30f, 0.72f, 0.80f, 0.30f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberPreDelay", 24.0f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.6f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.75f);
+            break;
+
+        case 9: // 10. Synth - Pad Ceiling Fan Swirl (Slow)
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("fanSpeed", 1.0f); setParam ("roomAttack", 0.48f); setParam ("pairSpread", 1.30f); setParam ("roomAirTail", 0.64f);
+            setMics (0.0f, 0.28f, 0.84f, 0.0f, 0.58f, 0.52f, -0.82f, 0.84f, 0.44f, 0.82f, 0.84f, 0.44f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f);
+            setParam ("eqHpf", 55.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.60f);
+            break;
+
+        case 10: // 11. Synth/Keys - Rhodes Leslie Fan (Fast, Free Delay Swirl)
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 3.0f); setParam ("pairSpread", 1.34f); setParam ("roomAirTail", 0.46f);
+            setMics (0.0f, 0.22f, 0.76f, 0.0f, 0.48f, 0.64f, -0.74f, 0.72f, 0.46f, 0.74f, 0.72f, 0.46f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.30f);
+            setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.6f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.2f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.75f);
+            break;
+
+        case 11: // 12. Synth - Arpeggio Haas 3D Widener
+            setParam ("source", 2.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("phaseAlign", 0.0f);
+            setParam ("roomDeMud", 1.0f); setParam ("roomAirTail", 0.45f);
+            setMics (-0.18f, 0.14f, 0.92f, 0.0f, 0.46f, 0.18f, -0.84f, 0.38f, 0.54f, 0.84f, 0.64f, 0.54f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.14f); setParam ("chamberPreDelay", 20.0f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.20f);
+            setParam ("eqHpf", 85.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.60f);
+            break;
+
+        case 12: // 13. Synth - Distance Phaser / Comb Room
+            setParam ("source", 2.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f);
+            setMics (0.0f, 0.12f, 0.86f, 0.14f, 0.22f, 0.68f, -0.45f, 0.28f, 0.36f, 0.45f, 0.34f, 0.36f);
+            setParam ("chamberOn", 0.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqHpf", 90.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.5f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.65f);
+            break;
+
+        case 13: // 14. Synth - Swedien Altec 604 Re-Mic
+            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 0.0f);
+            setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.48f);
+            setMics (0.0f, 0.22f, 0.95f, 0.0f, 0.56f, 0.42f, -0.70f, 0.84f, 0.32f, 0.70f, 0.84f, 0.32f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberDecay", 0.74f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 14: // 15. Synth - Swedien NS-10M Punch
+            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 1.0f);
+            setParam ("room", 1.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.36f);
+            setMics (0.0f, 0.18f, 0.95f, 0.0f, 0.50f, 0.36f, -0.62f, 0.78f, 0.24f, 0.62f, 0.78f, 0.24f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.15f); setParam ("chamberDecay", 0.66f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.5f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.2f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -16.0f); setParam ("compMix", 0.70f);
+            break;
+
+        case 15: // 16. Piano - Creative Fan Swirl Chamber (Volcano + Bloom)
+            setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
+            setParam ("fanSpeed", 1.0f); setParam ("roomAttack", 0.62f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.70f);
+            setMics (0.0f, 0.26f, 0.88f, 0.0f, 0.62f, 0.50f, -0.86f, 0.88f, 0.48f, 0.86f, 0.88f, 0.48f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
+            setParam ("eqHpf", 48.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -13.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        // =====================================================================
+        // C. BASS SYNTHS & BASS GUITAR (17..21)
+        // =====================================================================
+        case 16: // 17. Bass Synth - Sub Anchor + Wide Top (Mono Sub Safe!)
+            setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("mainStereo", 0.0f); setParam ("pairSpread", 1.35f); setParam ("roomAttack", 0.20f); setParam ("roomAirTail", 0.34f);
+            setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.46f, 0.36f, -0.78f, 0.72f, 0.26f, 0.78f, 0.72f, 0.26f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.4f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.2f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.75f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 17: // 18. Bass Synth - Re-Amped Bass Cab Grit
+            setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.22f);
+            setMics (0.0f, 0.12f, 1.04f, -0.22f, 0.42f, 0.24f, -0.52f, 0.68f, 0.10f, 0.52f, 0.68f, 0.10f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.44f);
+            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -19.5f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 18: // 19. Bass Synth - Club Wedge (Volcano)
+            setParam ("chainOrder", 2.0f); setParam ("source", 3.0f); setParam ("monitorType", 2.0f);
+            setParam ("room", 2.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f); setParam ("roomAttack", 0.24f);
+            setMics (0.0f, 0.14f, 1.02f, 0.0f, 0.50f, 0.34f, -0.74f, 0.80f, 0.26f, 0.74f, 0.80f, 0.26f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
+            setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.80f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 19: // 20. Bass Guitar - Warm Motown (Pultec Trick)
+            setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomAirTail", 0.20f);
+            setMics (0.0f, 0.14f, 1.04f, -0.24f, 0.46f, 0.20f, -0.48f, 0.70f, 0.0f, 0.48f, 0.70f, 0.0f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.32f);
+            setParam ("eqHpf", 32.0f); setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 3.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 20: // 21. Bass Guitar - Rock Growl & Wood Body
+            setParam ("chainOrder", 2.0f); setParam ("source", 6.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.0f, 0.14f, 1.02f, 0.0f, 0.48f, 0.32f, -0.64f, 0.74f, 0.18f, 0.64f, 0.74f, 0.18f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.38f);
+            setParam ("eqHpf", 38.0f); setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.5f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", 2.4f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        // =====================================================================
+        // D. GUITAR AMP MIKING TECHNIQUES (22..30)
+        // =====================================================================
+        case 21: // 22. Guitar - On-Axis Cone Center (Bite)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.0f, 0.06f, 1.04f, -0.28f, 0.44f, 0.18f, -0.55f, 0.72f, 0.0f, 0.55f, 0.72f, 0.0f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.34f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 3.0f); setParam ("eqMid", 2.0f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.75f);
+            break;
+
+        case 22: // 23. Guitar - Off-Axis Edge (Smooth Vintage)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.36f, 0.14f, 1.02f, -0.32f, 0.48f, 0.28f, -0.60f, 0.76f, 0.14f, 0.60f, 0.76f, 0.14f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.56f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.32f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.0f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compMix", 0.75f);
+            break;
+
+        case 23: // 24. Guitar - Close + Room Blend (70s Rock)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.38f);
+            setMics (0.06f, 0.12f, 0.98f, 0.0f, 0.52f, 0.44f, -0.68f, 0.80f, 0.24f, 0.68f, 0.80f, 0.24f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.36f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.80f);
+            break;
+
+        case 24: // 25. Guitar - Jimmy Page Distance Mic (Volcano 20m)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("roomAirTail", 0.54f);
+            setMics (0.0f, 0.48f, 0.92f, 0.0f, 0.66f, 0.46f, -0.82f, 0.88f, 0.42f, 0.82f, 0.88f, 0.42f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.40f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.36f);
+            break;
+
+        case 25: // 26. Guitar - Mono to Stereo Haas Wall (Auto-Double)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("roomDeMud", 1.0f);
+            setMics (-0.92f, 0.10f, 0.96f, 0.0f, 0.45f, 0.0f, -0.80f, 0.50f, 0.0f, 0.92f, 0.62f, 0.92f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
+            setParam ("eqHpf", 90.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.4f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.70f);
+            break;
+
+        case 26: // 27. Guitar - Distance Comb / Hollow Phase Rhythm
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.0f, 0.12f, 0.94f, 0.18f, 0.24f, 0.74f, -0.50f, 0.60f, 0.0f, 0.50f, 0.60f, 0.0f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqHpf", 95.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -17.5f); setParam ("compMix", 0.75f);
+            break;
+
+        case 27: // 28. Guitar - Out-of-Phase Indie / Funk (Polarity Inv + Fan)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("roomDeMud", 1.0f);
+            setMics (0.0f, 0.10f, 0.90f, -0.18f, 0.22f, 0.62f, -0.68f, 0.42f, 0.34f, 0.68f, 0.48f, 0.34f);
+            setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.18f);
+            setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 2.0f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f);
+            break;
+
+        case 28: // 29. Guitar Stereo - Dual Cab Studio Wall
+            setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("pairSpread", 1.25f); setParam ("roomAirTail", 0.48f);
+            setMics (0.0f, 0.18f, 0.96f, 0.0f, 0.52f, 0.38f, -0.78f, 0.80f, 0.32f, 0.78f, 0.80f, 0.32f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberWidth", 1.25f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 29: // 30. Guitar Stereo - Shoegaze Fan Bloom (Room Attack + Fan MED)
+            setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("roomAttack", 0.65f);
+            setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.64f);
+            setMics (0.0f, 0.24f, 0.88f, 0.0f, 0.56f, 0.48f, -0.82f, 0.86f, 0.44f, 0.82f, 0.86f, 0.44f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 1.0f); setParam ("eqHigh", 1.8f);
+            setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compScFilter", 1.0f);
+            break;
+
+        // =====================================================================
+        // E. DRUMS & PERCUSSION — CLASICAS & CREATIVAS (31..37)
+        // =====================================================================
+        case 30: // 31. Drums - Studio A Room Punch
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.15f); setParam ("roomAirTail", 0.34f);
+            setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.52f, 0.48f, -0.74f, 0.82f, 0.38f, 0.74f, 0.82f, 0.38f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.4f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
+            break;
+
+        case 31: // 32. Drums - Studio B 70s Dead Booth (Rumours)
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAirTail", 0.22f);
+            setMics (0.0f, 0.16f, 1.0f, 0.0f, 0.44f, 0.38f, -0.56f, 0.72f, 0.22f, 0.56f, 0.72f, 0.22f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.30f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.34f);
+            break;
+
+        case 32: // 33. Drums - Volcano Bonham Epic Hall (20m Free Delay)
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("pairSpread", 1.22f); setParam ("roomAirTail", 0.56f);
+            setMics (0.0f, 0.18f, 0.92f, 0.0f, 0.54f, 0.48f, -0.82f, 0.88f, 0.50f, 0.82f, 0.88f, 0.50f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.82f); setParam ("chamberPreDelay", 30.0f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.5f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.48f);
+            break;
+
+        case 33: // 34. Drums - Glyn Johns Asymmetric Kit
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("roomAirTail", 0.42f);
+            setMics (0.0f, 0.24f, 0.92f, -0.18f, 0.46f, 0.34f, -0.58f, 0.42f, 0.46f, 0.82f, 0.72f, 0.44f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.26f);
+            setParam ("eqLowFreq", 1.0f); setParam ("eqLow", 1.8f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", 1.2f);
+            setParam ("compType", 2.0f); setParam ("compThresh", -16.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        case 34: // 35. Drums - Transient-Safe Room Bloom (Room Attack)
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("roomAttack", 0.50f); setParam ("pairSpread", 1.24f); setParam ("roomAirTail", 0.48f);
+            setMics (0.0f, 0.14f, 0.98f, 0.0f, 0.56f, 0.56f, -0.78f, 0.84f, 0.46f, 0.78f, 0.84f, 0.46f);
+            setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.24f);
+            setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 1.8f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -18.5f); setParam ("compMix", 0.75f); setParam ("compScFilter", 1.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.42f);
+            break;
+
+        case 35: // 36. Creative - Drums Thru Mono Guitar Cab (Garage / Breakbeat)
+            setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
+            setMics (0.0f, 0.14f, 0.96f, 0.0f, 0.44f, 0.42f, -0.58f, 0.70f, 0.22f, 0.58f, 0.70f, 0.22f);
+            setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.62f);
+            setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 2.8f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -26.0f);
+            setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 0.0f); setParam ("parCompAmt", 0.52f);
+            break;
+
+        case 36: // 37. Creative - Psych Fan Drum Room (Volcano + Fan MED)
+            setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 2.0f); setParam ("roomAttack", 0.25f);
+            setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.58f);
+            setMics (0.0f, 0.18f, 0.90f, 0.0f, 0.54f, 0.58f, -0.80f, 0.84f, 0.48f, 0.80f, 0.84f, 0.48f);
+            setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.28f);
+            setParam ("compType", 0.0f); setParam ("compThresh", -19.0f); setParam ("compScFilter", 1.0f);
+            break;
+
+        // =====================================================================
+        // F. 3D SONG LISTENING VIA MONITORS & AUX BUS TRICKS (38..40)
+        // =====================================================================
+        case 37: // 38. 3D Song Listening - Studio A (Altec 604)
+            setParam ("source", 3.0f); setParam ("monitorType", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 1.10f); setParam ("roomAirTail", 0.42f);
+            setMics (0.0f, 0.30f, 0.88f, 0.0f, 0.58f, 0.34f, -0.68f, 0.82f, 0.24f, 0.68f, 0.82f, 0.24f);
+            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f); setParam ("consoleDrive", 0.0f);
+            break;
+
+        case 38: // 39. 3D Song Listening - Studio B (NS-10M Check)
+            setParam ("source", 3.0f); setParam ("monitorType", 1.0f); setParam ("room", 1.0f); setParam ("walls", 0.0f);
+            setParam ("mainStereo", 1.0f); setParam ("pairSpread", 0.95f); setParam ("roomAirTail", 0.26f);
+            setMics (0.0f, 0.24f, 0.94f, 0.0f, 0.52f, 0.22f, -0.58f, 0.74f, 0.12f, 0.58f, 0.74f, 0.12f);
+            setParam ("eqOn", 0.0f); setParam ("compOn", 0.0f); setParam ("consoleDrive", 0.0f);
+            break;
+
+        case 39: // 40. Aux 100% Wet - Abbey Road Filtered Chamber 3
+            setParam ("mode", 0.0f); setParam ("chainOrder", 0.0f); setParam ("roomOn", 0.0f);
+            setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 1.0f);
+            setParam ("chamberDecay", 0.78f); setParam ("chamberPreDelay", 32.0f); setParam ("chamberWidth", 1.15f);
+            setParam ("eqOn", 1.0f); setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f);
+            setParam ("eqHpf", 280.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -3.0f); setParam ("eqHighFreq", 0.0f); setParam ("eqHigh", -3.5f);
+            setParam ("compOn", 0.0f);
             break;
 
         default: break;
@@ -2108,6 +3094,8 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     const int finalSrc = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
+    const int finalFan = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+    updateFanButtonUI (finalFan);
 }
 
 void BenBocazStudioProEditor::openIRFileChooser()
@@ -2128,19 +3116,26 @@ void BenBocazStudioProEditor::openIRFileChooser()
     });
 }
 
-void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text)
+void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text,
+                                         StudioKnobStyle style, int dragSensitivityPx)
 {
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 14);
     slider.setNumDecimalPlacesToDisplay (2);
+    slider.setMouseDragSensitivity (std::max (160, dragSensitivityPx));
+    slider.setVelocityBasedMode (false);
+    slider.getProperties().set ("knobStyle", static_cast<int> (style));
     slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe0d1b8));
     slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (slider);
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
-    label.setColour (juce::Label::textColourId, juce::Colour (0xffe5b05c));
-    label.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
+    const juce::Colour lblCol = (style == StudioKnobStyle::CompGraphite)  ? juce::Colour (0xffcdd6e0)
+                              : (style == StudioKnobStyle::ChamberCopper) ? juce::Colour (0xffeba472)
+                                                                          : juce::Colour (0xffe5b05c);
+    label.setColour (juce::Label::textColourId, lblCol);
+    label.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
     addAndMakeVisible (label);
 }
 
@@ -2205,8 +3200,7 @@ void BenBocazStudioProEditor::resized()
         &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn, &irNameLbl,
         &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
         &eqOnBtn, &eqTypeLbl, &eqTypeBox,
-        &eqHpfLbl, &eqHpfSlider, &eqLowLbl, &eqLowSlider, &eqLowFreqBox,
-        &eqMidLbl, &eqMidSlider, &eqMidFreqBox, &eqHighLbl, &eqHighSlider, &eqHighFreqBox,
+        &eqHpfKnob, &eqLowDualKnob, &eqMidDualKnob, &eqHighDualKnob,
         &compOnBtn, &compLbl, &compBox, &compScLinkBtn, &compScFiltBtn,
         &compThreshLbl, &compThreshSlider, &compMixLbl, &compMixSlider,
         &parCompOnBtn, &parAmtLbl, &parAmtSlider, &parRouteLbl, &parRouteBox,
@@ -2218,18 +3212,20 @@ void BenBocazStudioProEditor::resized()
 
     if (stageExpanded)
     {
+        fanCycleBtn.setBounds   (822,  113, 98,  20);
         roomDeMudBtn.setBounds  (928,  113, 80,  20);
         mainStereoBtn.setBounds (1016, 113, 114, 20);
         roomOnBtn.setBounds     (1138, 113, 86,  20);
         roomPad.setBounds       (36,   138, 1188, 534);
 
         const int yBtn = 678, yKnb = 698;
-        mic1SelBtn.setBounds (130, yBtn, 76, 17); mic1GainSlider.setBounds (134, yKnb, 68, 68); solo1Btn.setBounds (204, yKnb + 18, 22, 22);
-        mic2SelBtn.setBounds (310, yBtn, 76, 17); mic2GainSlider.setBounds (314, yKnb, 68, 68); solo2Btn.setBounds (384, yKnb + 18, 22, 22);
-        mic3SelBtn.setBounds (490, yBtn, 76, 17); mic3GainSlider.setBounds (494, yKnb, 68, 68); solo3Btn.setBounds (564, yKnb + 18, 22, 22);
-        mic4SelBtn.setBounds (670, yBtn, 76, 17); mic4GainSlider.setBounds (674, yKnb, 68, 68); solo4Btn.setBounds (744, yKnb + 18, 22, 22);
-        pairWidthLbl.setBounds  (840, yBtn + 2, 96, 13); pairWidthSlider.setBounds  (854, yKnb, 68, 68);
-        deccaWidthLbl.setBounds (1010,yBtn + 2, 96, 13); deccaWidthSlider.setBounds (1024,yKnb, 68, 68);
+        mic1SelBtn.setBounds    (72,  yBtn, 76, 17); mic1GainSlider.setBounds   (76,  yKnb, 68, 68); solo1Btn.setBounds (146, yKnb + 18, 22, 22);
+        mic2SelBtn.setBounds    (228, yBtn, 76, 17); mic2GainSlider.setBounds   (232, yKnb, 68, 68); solo2Btn.setBounds (302, yKnb + 18, 22, 22);
+        mic3SelBtn.setBounds    (384, yBtn, 76, 17); mic3GainSlider.setBounds   (388, yKnb, 68, 68); solo3Btn.setBounds (458, yKnb + 18, 22, 22);
+        mic4SelBtn.setBounds    (540, yBtn, 76, 17); mic4GainSlider.setBounds   (544, yKnb, 68, 68); solo4Btn.setBounds (614, yKnb + 18, 22, 22);
+        pairWidthLbl.setBounds  (696, yBtn + 2, 92, 13); pairWidthSlider.setBounds  (708, yKnb, 68, 68);
+        roomAttackLbl.setBounds (850, yBtn + 2, 96, 13); roomAttackSlider.setBounds (864, yKnb, 68, 68);
+        deccaWidthLbl.setBounds (1012,yBtn + 2, 92, 13); deccaWidthSlider.setBounds (1024,yKnb, 68, 68);
         return;
     }
 
@@ -2248,17 +3244,20 @@ void BenBocazStudioProEditor::resized()
     inGainLbl.setBounds   (46,  444, 92,  12); inGainSlider.setBounds (56,  458, 70, 82);
     driveLbl.setBounds    (166, 444, 92,  12); driveSlider.setBounds  (176, 458, 70, 82);
 
+    // LIVE ROOM 3D STAGE (barra superior con FAN + 7 perillas limpias abajo con ROOM ATTACK)
+    fanCycleBtn.setBounds   (534, 113, 98,  20);
     roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);
     roomOnBtn.setBounds     (850, 113, 86,  20);
     roomPad.setBounds       (304, 136, 632, 326);
 
-    mic1SelBtn.setBounds (308, 467, 72, 16); mic1GainSlider.setBounds (310, 484, 68, 66); solo1Btn.setBounds (379, 501, 20, 20);
-    mic2SelBtn.setBounds (414, 467, 72, 16); mic2GainSlider.setBounds (416, 484, 68, 66); solo2Btn.setBounds (485, 501, 20, 20);
-    mic3SelBtn.setBounds (520, 467, 72, 16); mic3GainSlider.setBounds (522, 484, 68, 66); solo3Btn.setBounds (591, 501, 20, 20);
-    mic4SelBtn.setBounds (626, 467, 72, 16); mic4GainSlider.setBounds (628, 484, 68, 66); solo4Btn.setBounds (697, 501, 20, 20);
-    pairWidthLbl.setBounds  (728, 469, 98, 13); pairWidthSlider.setBounds  (742, 484, 68, 66);
-    deccaWidthLbl.setBounds (834, 469, 98, 13); deccaWidthSlider.setBounds (848, 484, 68, 66);
+    mic1SelBtn.setBounds    (306, 467, 68, 16); mic1GainSlider.setBounds   (308, 485, 60, 65); solo1Btn.setBounds (370, 501, 18, 18);
+    mic2SelBtn.setBounds    (398, 467, 72, 16); mic2GainSlider.setBounds   (402, 485, 60, 65); solo2Btn.setBounds (464, 501, 18, 18);
+    mic3SelBtn.setBounds    (494, 467, 68, 16); mic3GainSlider.setBounds   (496, 485, 60, 65); solo3Btn.setBounds (558, 501, 18, 18);
+    mic4SelBtn.setBounds    (588, 467, 68, 16); mic4GainSlider.setBounds   (590, 485, 60, 65); solo4Btn.setBounds (652, 501, 18, 18);
+    pairWidthLbl.setBounds  (680, 469, 78, 13); pairWidthSlider.setBounds  (689, 485, 60, 65);
+    roomAttackLbl.setBounds (766, 469, 84, 13); roomAttackSlider.setBounds (778, 485, 60, 65);
+    deccaWidthLbl.setBounds (858, 469, 76, 13); deccaWidthSlider.setBounds (866, 485, 60, 65);
 
     chamberOnBtn.setBounds (1154, 113, 70, 20);
     chamberLbl.setBounds   (972, 140, 160, 13); chamberBox.setBounds (972, 154, 252, 24);
@@ -2269,13 +3268,13 @@ void BenBocazStudioProEditor::resized()
     chPreLbl.setBounds   (990,  384, 96, 13); chPreSlider.setBounds   (998,  399, 80, 88);
     chWidthLbl.setBounds (1110, 384, 96, 13); chWidthSlider.setBounds (1118, 399, 80, 88);
 
-    eqOnBtn.setBounds       (516, 573, 72, 21);
-    eqTypeLbl.setBounds     (38,  596, 80, 12); eqTypeBox.setBounds (124, 594, 210, 21);
-
-    eqHpfLbl.setBounds  (48,  628, 86, 13); eqHpfSlider.setBounds  (54,  642, 74, 82);
-    eqLowLbl.setBounds  (184, 628, 86, 13); eqLowSlider.setBounds  (190, 642, 74, 82); eqLowFreqBox.setBounds  (187, 738, 80, 20);
-    eqMidLbl.setBounds  (320, 628, 86, 13); eqMidSlider.setBounds  (326, 642, 74, 82); eqMidFreqBox.setBounds  (323, 738, 80, 20);
-    eqHighLbl.setBounds (456, 628, 86, 13); eqHighSlider.setBounds (462, 642, 74, 82); eqHighFreqBox.setBounds (459, 738, 80, 20);
+    // ANALOG CONSOLE EQ (Hardware HPF + 3 Perillas Concentricas Dobles estilo Neve 1073 — 0 Menus!)
+    eqOnBtn.setBounds        (516, 573, 72,  21);
+    eqTypeLbl.setBounds      (38,  596, 80,  12); eqTypeBox.setBounds (124, 594, 210, 21);
+    eqHpfKnob.setBounds      (36,  620, 134, 148);
+    eqLowDualKnob.setBounds  (174, 620, 134, 148);
+    eqMidDualKnob.setBounds  (312, 620, 134, 148);
+    eqHighDualKnob.setBounds (450, 620, 134, 148);
 
     compOnBtn.setBounds     (998, 573, 78, 21);
     compLbl.setBounds       (626, 595, 140, 12); compBox.setBounds       (626, 608, 152, 21);

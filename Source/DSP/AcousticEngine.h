@@ -381,7 +381,8 @@ public:
         }
 
         storage.assign (total, 0.0f);
-        dcCoeff = std::exp (-juce::MathConstants<float>::twoPi * 24.0f / fs);
+        dcCoeff       = std::exp (-juce::MathConstants<float>::twoPi * 24.0f / fs);
+        rwSmoothCoeff = 1.0f - std::exp (-1.0f / (0.28f * fs));
         reset();
     }
 
@@ -449,7 +450,23 @@ public:
         const F4 neg032V      = F4::set1 (-0.32f);
         const F4 dcCoeffV     = F4::set1 (dcCoeff);
 
-        // 1. LFO vectorizado en 2 registros SIMD4 (8 osciladores simultaneos)
+        // 1. LFO + Random Walk organico sub-rate (cada 32 muestras, ~0% CPU, cero periodicidad!)
+        if (--rwCountdown <= 0)
+        {
+            rwCountdown = 32;
+            for (size_t i = 0; i < NumLines; ++i)
+            {
+                rngState ^= rngState << 13;
+                rngState ^= rngState >> 17;
+                rngState ^= rngState << 5;
+                rwTarget[i] = static_cast<float> (static_cast<std::int32_t> (rngState)) * 4.65661287e-10f;
+            }
+        }
+
+        const F4 rwSmV = F4::set1 (rwSmoothCoeff);
+        const F4 sinW  = F4::mul (modDepthV, F4::set1 (0.50f));
+        const F4 rwW   = F4::mul (modDepthV, F4::set1 (0.50f));
+
         F4 ph0 = F4::add (F4::load (lfoPhase.data()),     F4::load (lfoInc.data()));
         F4 ph1 = F4::add (F4::load (lfoPhase.data() + 4), F4::load (lfoInc.data() + 4));
         ph0 = F4::selectGe (ph0, twoPiV, F4::sub (ph0, twoPiV), ph0);
@@ -457,8 +474,17 @@ public:
         ph0.store (lfoPhase.data());
         ph1.store (lfoPhase.data() + 4);
 
-        const F4 d0V = F4::fma (Simd4::fastSin4 (ph0), modDepthV, F4::load (baseDelaySamples.data()));
-        const F4 d1V = F4::fma (Simd4::fastSin4 (ph1), modDepthV, F4::load (baseDelaySamples.data() + 4));
+        F4 rw0 = F4::load (rwState.data());
+        F4 rw1 = F4::load (rwState.data() + 4);
+        rw0 = F4::fma (rwSmV, F4::sub (F4::load (rwTarget.data()),     rw0), rw0);
+        rw1 = F4::fma (rwSmV, F4::sub (F4::load (rwTarget.data() + 4), rw1), rw1);
+        rw0.store (rwState.data());
+        rw1.store (rwState.data() + 4);
+
+        const F4 mod0 = F4::fma (Simd4::fastSin4 (ph0), sinW, F4::mul (rw0, rwW));
+        const F4 mod1 = F4::fma (Simd4::fastSin4 (ph1), sinW, F4::mul (rw1, rwW));
+        const F4 d0V  = F4::add (F4::load (baseDelaySamples.data()),     mod0);
+        const F4 d1V  = F4::add (F4::load (baseDelaySamples.data() + 4), mod1);
 
         alignas(16) float dArr[NumLines];
         d0V.store (dArr);
@@ -582,7 +608,11 @@ private:
         hpState.fill (0.0f);
         dcIn.fill (0.0f);
         dcOut.fill (0.0f);
+        rwState.fill (0.0f);
+        rwTarget.fill (0.0f);
         writePos = 0;
+        rwCountdown = 1;
+        rngState = 0x5A171974u;
         for (int i = 0; i < NumLines; ++i)
             lfoPhase[static_cast<size_t> (i)] = static_cast<float> (i) * 0.785f;
     }
@@ -594,7 +624,9 @@ private:
     double sr = 44100.0;
     size_t writePos = 0;
     size_t clearCursor = 0;
-    float rt60 = 1.5f, damp = 0.35f, hpCoeff = 0.015f, dcCoeff = 0.9966f, modDepthSamples = 8.0f;
+    int rwCountdown = 1;
+    std::uint32_t rngState = 0x5A171974u;
+    float rt60 = 1.5f, damp = 0.35f, hpCoeff = 0.015f, dcCoeff = 0.9966f, rwSmoothCoeff = 0.0001f, modDepthSamples = 8.0f;
 
     std::vector<float> storage;
     std::array<size_t, NumLines> lineOffset {}, lineSize {}, lineMask {};
@@ -607,6 +639,158 @@ private:
     alignas(16) std::array<float, NumLines> dcOut {};
     alignas(16) std::array<float, NumLines> lfoPhase {};
     alignas(16) std::array<float, NumLines> lfoInc {};
+    alignas(16) std::array<float, NumLines> rwState {};
+    alignas(16) std::array<float, NumLines> rwTarget {};
+};
+
+//==============================================================================
+// CeilingFanStage v2.11 (Ventilador de Techo Vintage — Doppler + Swirl Acustico)
+// - Actua SOLO sobre el bus ambiental (Mics 2, 3 y 4); 1:MAIN queda intacto
+// - Subgraves < 140 Hz alineados en fase y 100% libres de modulacion (0 cancelacion)
+// - PHASE SAFE = ON: Doppler vertical coherente + paneo suma-constante (100% mono-seguro)
+// - PHASE SAFE = OFF: Doppler opuesto 180 deg estilo Leslie / Abbey Road
+// - Inercia fisica real de motor (aceleracion ~0.85s / frenado ~1.35s) | 0% CPU en OFF
+//==============================================================================
+class CeilingFanStage
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate > 0.0 ? sampleRate : 44100.0;
+        const float fs = static_cast<float> (sr);
+
+        const size_t needed = std::max<size_t> (256, static_cast<size_t> (sr * 0.012) + 32);
+        bufSize = 1;
+        while (bufSize < needed) bufSize <<= 1;
+        mask = bufSize - 1;
+
+        storage.assign (bufSize * 4, 0.0f); // loL, loR, hiL, hiR
+        subLpCoeff    = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 140.0f / fs);
+        spinUpCoeff   = 1.0f - std::exp (-1.0f / (0.85f * fs));
+        spinDownCoeff = 1.0f - std::exp (-1.0f / (1.35f * fs));
+        depthSmCoeff  = 1.0f - std::exp (-1.0f / (0.08f * fs));
+        baseDelay     = 0.0032f * fs;
+        baseDelayInt  = static_cast<size_t> (std::round (baseDelay));
+        reset();
+    }
+
+    void reset()
+    {
+        std::fill (storage.begin(), storage.end(), 0.0f);
+        wp = 0;
+        phase = 0.0f;
+        curHz = 0.0f;
+        smDepthSamps = 0.0f;
+        smAmDepth = 0.0f;
+        loStateL = loStateR = 0.0f;
+        hfStateL = hfStateR = 0.0f;
+    }
+
+    inline void processStereoBlock (float* L, float* R, int numSamples, int speedIdx, bool phaseSafe) noexcept
+    {
+        const int s = std::clamp (speedIdx, 0, 3);
+        if (s == 0 && curHz < 0.015f && smDepthSamps < 0.01f && smAmDepth < 0.001f)
+            return;
+
+        static constexpr std::array<float, 4> targetHzTbl { 0.0f, 0.62f, 1.85f, 4.60f };
+        static constexpr std::array<float, 4> safeMsTbl   { 0.0f, 0.55f, 0.85f, 1.05f };
+        static constexpr std::array<float, 4> freeMsTbl   { 0.0f, 1.15f, 1.75f, 2.35f };
+        static constexpr std::array<float, 4> safeAmTbl   { 0.0f, 0.14f, 0.20f, 0.26f };
+        static constexpr std::array<float, 4> freeAmTbl   { 0.0f, 0.22f, 0.28f, 0.34f };
+
+        const float fs = static_cast<float> (sr);
+        const float invFsTwoPi = juce::MathConstants<float>::twoPi / fs;
+        const float tgtHz = targetHzTbl[static_cast<size_t> (s)];
+        const float tgtDepthS = (phaseSafe ? safeMsTbl[static_cast<size_t> (s)] : freeMsTbl[static_cast<size_t> (s)]) * 0.001f * fs;
+        const float tgtAm     = phaseSafe ? safeAmTbl[static_cast<size_t> (s)] : freeAmTbl[static_cast<size_t> (s)];
+        const float shadowScale = phaseSafe ? 0.65f : 1.0f;
+
+        float* bufLoL = storage.data();
+        float* bufLoR = bufLoL + bufSize;
+        float* bufHiL = bufLoR + bufSize;
+        float* bufHiR = bufHiL + bufSize;
+
+        const size_t lMask = mask;
+        const size_t lBaseInt = baseDelayInt;
+        const float lBaseD = baseDelay;
+        const float maxD = static_cast<float> (bufSize - 4);
+        const float lSubC = subLpCoeff;
+        const float lUpC = spinUpCoeff, lDnC = spinDownCoeff, lDSm = depthSmCoeff;
+        constexpr float twoPi = juce::MathConstants<float>::twoPi;
+        constexpr float halfPi = juce::MathConstants<float>::halfPi;
+
+        size_t curWp = wp;
+        float lPh = phase, lHz = curHz, lDep = smDepthSamps, lAm = smAmDepth;
+        float lLoL = loStateL, lLoR = loStateR, lHfL = hfStateL, lHfR = hfStateR;
+
+        auto rdFrac = [lMask, maxD] (const float* buf, size_t wPos, float dSamps) noexcept -> float
+        {
+            const float d = std::clamp (dSamps, 1.0f, maxD);
+            const auto di = static_cast<size_t> (d);
+            const float fr = d - static_cast<float> (di);
+            const size_t i0 = (wPos - di) & lMask;
+            const size_t i1 = (i0 - 1) & lMask;
+            return buf[i0] + fr * (buf[i1] - buf[i0]);
+        };
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            lHz  += ((tgtHz > lHz) ? lUpC : lDnC) * (tgtHz - lHz);
+            lDep += lDSm * (tgtDepthS - lDep);
+            lAm  += lDSm * (tgtAm     - lAm);
+
+            lPh += lHz * invFsTwoPi;
+            if (lPh >= twoPi) lPh -= twoPi;
+
+            // Subgraves < 140 Hz separados y alineados al retardo base exacto (0 cancelacion!)
+            const float xL = L[i], xR = R[i];
+            lLoL += lSubC * (xL - lLoL);
+            lLoR += lSubC * (xR - lLoR);
+            const float hiL = xL - lLoL;
+            const float hiR = xR - lLoR;
+
+            bufLoL[curWp] = lLoL; bufLoR[curWp] = lLoR;
+            bufHiL[curWp] = hiL;  bufHiR[curWp] = hiR;
+
+            const float sL = AnalogDspFast::fastSin (lPh);
+            const float sR = phaseSafe ? sL : -sL;
+            float phQuad = lPh + halfPi;
+            if (phQuad >= twoPi) phQuad -= twoPi;
+            const float swirl = AnalogDspFast::fastSin (phQuad);
+
+            const float subL = bufLoL[(curWp - lBaseInt) & lMask];
+            const float subR = bufLoR[(curWp - lBaseInt) & lMask];
+
+            const float tapL = rdFrac (bufHiL, curWp, lBaseD + sL * lDep);
+            const float tapR = rdFrac (bufHiR, curWp, lBaseD + sR * lDep);
+
+            // Sombra de aire de las aspas sobre los agudos + paneo rotatorio suma-constante
+            const float blend = std::clamp (lHz * 1.6f, 0.0f, 1.0f);
+            const float cL = (0.06f + 0.22f * (0.5f + 0.5f * swirl) * shadowScale) * blend;
+            const float cR = (0.06f + 0.22f * (0.5f - 0.5f * swirl) * shadowScale) * blend;
+            lHfL = tapL * (1.0f - cL) + lHfL * cL;
+            lHfR = tapR * (1.0f - cR) + lHfR * cR;
+
+            const float effAm = lAm * blend;
+            L[i] = subL + lHfL * (1.0f + effAm * swirl);
+            R[i] = subR + lHfR * (1.0f - effAm * swirl);
+
+            curWp = (curWp + 1) & lMask;
+        }
+
+        wp = curWp;
+        phase = lPh; curHz = lHz; smDepthSamps = lDep; smAmDepth = lAm;
+        loStateL = lLoL; loStateR = lLoR; hfStateL = lHfL; hfStateR = lHfR;
+    }
+
+private:
+    double sr = 44100.0;
+    size_t bufSize = 1024, mask = 1023, wp = 0, baseDelayInt = 154;
+    float baseDelay = 154.0f;
+    float subLpCoeff = 0.018f, spinUpCoeff = 0.00003f, spinDownCoeff = 0.00002f, depthSmCoeff = 0.0003f;
+    float phase = 0.0f, curHz = 0.0f, smDepthSamps = 0.0f, smAmDepth = 0.0f;
+    float loStateL = 0.0f, loStateR = 0.0f, hfStateL = 0.0f, hfStateR = 0.0f;
+    std::vector<float> storage;
 };
 
 struct MultiMicRoomConfig
@@ -624,7 +808,9 @@ struct MultiMicRoomConfig
     std::uint8_t soloMask = 0;
 
     float pairSpread = 1.0f;
+    float roomAttack = 0.0f; // 0.0 (inmediato) .. 1.0 (fundido de ataque suave en Mics 2-4)
     float roomAirTail = 0.35f;
+    int fanSpeed = 0;        // 0: OFF, 1: SLOW, 2: MED, 3: FAST
 
     bool roomParallelCrush = false;
     float roomParallelAmt  = 0.45f;
@@ -670,6 +856,9 @@ public:
 
         transFastCoeff = 1.0f - std::exp (-1.0f / (0.0018f * fs));
         transSlowCoeff = 1.0f - std::exp (-1.0f / (0.0280f * fs));
+        atkPreCoeff    = 1.0f - std::exp (-1.0f / (0.0060f * fs));
+        atkRelCoeff    = 1.0f - std::exp (-1.0f / (0.1600f * fs));
+        ceilingFan.prepare (sr);
 
         // Buffers ER ajustados al milimetro (L1/L2 friendly):
         // Sala max ER ~125 ms -> 145 ms (64 KB @ 48 kHz vs 128 KB antes)
@@ -755,6 +944,8 @@ public:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
+        atkPreEnv = atkSlowEnv = 0.0f;
+        ceilingFan.reset();
         smLowDb = smMidDb = smHighDb = 0.0f;
 
         lastProxDb = -99.0f;
@@ -1243,6 +1434,14 @@ public:
         float* mainTapL = captureMainTap ? mainTapOut->getWritePointer (0) : nullptr;
         float* mainTapR = captureMainTap ? mainTapOut->getWritePointer (1) : nullptr;
 
+        const float roomAtk       = std::clamp (cfg.roomAttack, 0.0f, 1.0f);
+        const float ambEarlyScale = 1.0f - 0.80f * roomAtk;
+        const float ambFdnBoost   = 1.0f + 0.26f * roomAtk;
+        const float atkTauSec     = 0.024f + std::pow (roomAtk, 1.45f) * 0.280f;
+        const float atkSlowCoeff  = 1.0f - std::exp (-1.0f / (atkTauSec * fs));
+        const float atkFloor      = 1.0f - 0.88f * roomAtk;
+        const int   fanSpeedIdx   = std::clamp (cfg.fanSpeed, 0, 3);
+
         // Procesamiento en mini-bloques de 64 muestras (vive en L1 + cero ramas en cadenas EQ/Comp)
         constexpr int kChunk = 64;
         alignas(16) float mainBufL[kChunk];
@@ -1401,7 +1600,7 @@ public:
                 {
                     const float g = smGain[1] * 0.85f * smDirWeight[1];
                     const float yDist = smMicY[1];
-                    const float fig8DirW = juce::jmap (yDist, 0.0f, 1.0f, 0.76f, 0.16f);
+                    const float fig8DirW = juce::jmap (yDist, 0.0f, 1.0f, 0.76f, 0.16f) * ambEarlyScale;
                     const float fig8AmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.26f, 0.95f) * smAmbWeight[1];
 
                     float dirL = readFracPtr (erBufL, smDelay[1]);
@@ -1444,8 +1643,8 @@ public:
                     standErLpL[1] = rawF8_L * oneMinusErDamp + standErLpL[1] * erDampCoeff;
                     standErLpR[1] = rawF8_R * oneMinusErDamp + standErLpR[1] * erDampCoeff;
 
-                    float rL = latL + (standErLpL[1] * 0.78f + fdnL * 0.92f) * fig8AmbW;
-                    float rR = latR + (standErLpR[1] * 0.78f + fdnR * 0.92f) * fig8AmbW;
+                    float rL = latL * ambEarlyScale + (standErLpL[1] * 0.78f * ambEarlyScale + fdnL * 0.92f * ambFdnBoost) * fig8AmbW;
+                    float rR = latR * ambEarlyScale + (standErLpR[1] * 0.78f * ambEarlyScale + fdnR * 0.92f * ambFdnBoost) * fig8AmbW;
 
                     if (doPhaseSafe)
                     {
@@ -1463,7 +1662,7 @@ public:
                 {
                     const float g = smGain[2] * 0.80f * smDirWeight[2];
                     const float yDist = smMicY[2];
-                    const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f);
+                    const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f) * ambEarlyScale;
                     const float farAmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.24f, 1.05f) * smAmbWeight[2];
                     const float modL = doPhaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseL) * modDepthSamps);
                     const float dFarL = smDelay[2] + modL;
@@ -1484,7 +1683,7 @@ public:
                     const float rawEr2  = (erSide2 + erVert2 + erBack2) * wallRef + er2L;
                     standErLpL[2] = rawEr2 * oneMinusErDamp + standErLpL[2] * erDampCoeff;
 
-                    const float rL = latL + (standErLpL[2] * 0.76f + fdnL * 0.96f) * farAmbW;
+                    const float rL = latL * ambEarlyScale + (standErLpL[2] * 0.76f * ambEarlyScale + fdnL * 0.96f * ambFdnBoost) * farAmbW;
                     float capsuleL = dirMonoL * farDirW + rL;
 
                     // En PHASE SAFE, directo + ambiente pasan por HPF y All-Pass para no robar presencia al MAIN
@@ -1499,7 +1698,7 @@ public:
                 {
                     const float g = smGain[3] * 0.80f * smDirWeight[3];
                     const float yDist = smMicY[3];
-                    const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f);
+                    const float farDirW = juce::jmap (yDist, 0.0f, 1.0f, 0.72f, 0.22f) * ambEarlyScale;
                     const float farAmbW = juce::jmap (yDist, 0.0f, 1.0f, 0.24f, 1.05f) * smAmbWeight[3];
                     const float modR = doPhaseSafe ? 0.0f : (AnalogDspFast::fastSin (lfoPhaseR) * modDepthSamps);
                     const float dFarR = smDelay[3] + modR;
@@ -1520,7 +1719,7 @@ public:
                     const float rawEr3  = (erSide3 + erVert3 + erBack3) * wallRef + er2R;
                     standErLpR[3] = rawEr3 * oneMinusErDamp + standErLpR[3] * erDampCoeff;
 
-                    const float rR = latR + (standErLpR[3] * 0.76f + fdnR * 0.96f) * farAmbW;
+                    const float rR = latR * ambEarlyScale + (standErLpR[3] * 0.76f * ambEarlyScale + fdnR * 0.96f * ambFdnBoost) * farAmbW;
                     float capsuleR = dirMonoR * farDirW + rR;
 
                     if (doPhaseSafe)
@@ -1552,6 +1751,28 @@ public:
                     ambBufL[k] /= (1.0f + std::max (0.0f, ambTransFastL - ambTransSlowL) * 1.45f);
                     ambBufR[k] /= (1.0f + std::max (0.0f, ambTransFastR - ambTransSlowR) * 1.45f);
                 }
+
+                // Fundido de ataque tipo envolvente sobre Mics 2-4 (de menos volumen a mas sin cortar colas)
+                if (roomAtk > 0.002f)
+                {
+                    float lPre = atkPreEnv, lSlw = atkSlowEnv;
+                    const float lPreC = atkPreCoeff, lRelC = atkRelCoeff, lSlwC = atkSlowCoeff, lFlr = atkFloor;
+                    for (int k = 0; k < chunk; ++k)
+                    {
+                        const float x = dryRefBuf[k];
+                        lPre += ((x > lPre)    ? lPreC : lRelC) * (x - lPre);
+                        lSlw += ((lPre > lSlw) ? lSlwC : lRelC) * (lPre - lSlw);
+                        const float bloom = (lPre > 1.0e-4f)
+                            ? (lFlr + (1.0f - lFlr) * std::min (1.0f, lSlw / (lPre + 1.0e-6f)))
+                            : 1.0f;
+                        ambBufL[k] *= bloom;
+                        ambBufR[k] *= bloom;
+                    }
+                    atkPreEnv = lPre; atkSlowEnv = lSlw;
+                }
+
+                // Ventilador de techo vintage (Doppler + Swirl en Mics 2-4, < 140 Hz protegido en fase)
+                ceilingFan.processStereoBlock (ambBufL, ambBufR, chunk, fanSpeedIdx, doPhaseSafe);
 
                 roomWetCleaner.processStereoBlock (ambBufL, ambBufR, dryRefBuf, chunk);
 
@@ -1839,6 +2060,8 @@ private:
         er2DampLpL = er2DampLpR = 0.0f;
         ambTransFastL = ambTransFastR = 0.0f;
         ambTransSlowL = ambTransSlowR = 0.0f;
+        atkPreEnv = atkSlowEnv = 0.0f;
+        ceilingFan.reset();
     }
 
     void resetChamberScalarStates() noexcept
@@ -1939,6 +2162,9 @@ private:
     float transFastCoeff = 0.01f, transSlowCoeff = 0.001f;
     float ambTransFastL = 0.0f, ambTransFastR = 0.0f;
     float ambTransSlowL = 0.0f, ambTransSlowR = 0.0f;
+    float atkPreCoeff = 0.003f, atkRelCoeff = 0.00013f;
+    float atkPreEnv = 0.0f, atkSlowEnv = 0.0f;
+    CeilingFanStage ceilingFan;
 
     float smLowDb = 0.0f, smMidDb = 0.0f, smHighDb = 0.0f;
     float smSumNorm = 1.0f;

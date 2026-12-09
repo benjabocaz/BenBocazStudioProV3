@@ -138,6 +138,8 @@ public:
                           const juce::String& freqParamId,
                           const juce::StringArray& freqLabelsList);
 
+    void setFreqLabels (const juce::StringArray& newLabels);
+
     void paint (juce::Graphics& g) override;
     void mouseMove (const juce::MouseEvent& e) override;
     void mouseExit (const juce::MouseEvent& e) override;
@@ -347,6 +349,7 @@ private:
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
     void updateFanButtonUI (int fanSpeedIdx);
+    void updateEqFreqLabelsForModel (int eqModelIdx);
     void updateModeVisuals (int modeIdx);
     void endLinkedFarGesture();
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text,
@@ -364,6 +367,7 @@ private:
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pEqType = nullptr;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
@@ -374,6 +378,7 @@ private:
     int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
     int lastFanSpeedIdx = -1;
+    int lastEqModelIdx = -1;
     bool lastHqBtnState = true;
     juce::String lastIrName;
 

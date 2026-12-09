@@ -100,6 +100,7 @@ private:
     std::atomic<float>* pRoomAttack = nullptr;
     std::atomic<float>* pRoomAirTail = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pFanTarget = nullptr;
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;

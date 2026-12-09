@@ -196,6 +196,7 @@ private:
 
     juce::AudioProcessorValueTreeState& apvts;
     std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pRoomOn = nullptr;
 
     float bladeAngle = 0.45f;
@@ -349,6 +350,7 @@ private:
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
     void updateFanButtonUI (int fanSpeedIdx);
+    void updateFanTargetUI (int fanTargetIdx, int fanSpeedIdx);
     void updateEqFreqLabelsForModel (int eqModelIdx);
     void updateModeVisuals (int modeIdx);
     void endLinkedFarGesture();
@@ -378,6 +380,7 @@ private:
     int linkedFarPartnerIdx = -1;
     int lastModeIdx = -1;
     int lastFanSpeedIdx = -1;
+    int lastFanTargetIdx = -1;
     int lastEqModelIdx = -1;
     bool lastHqBtnState = true;
     juce::String lastIrName;
@@ -397,6 +400,7 @@ private:
     juce::ToggleButton phaseAlignBtn { "PHASE SAFE" };
     juce::ToggleButton phaseInvBtn   { "POLARITY INV" };
     juce::ToggleButton vocalModBtn   { "VOCAL MIC MOD" };
+    juce::TextButton   fanTargetBtn  { "ROOM" };
     juce::ToggleButton fanCycleBtn   { "FAN: OFF" };
     juce::ToggleButton roomDeMudBtn  { "DE-MUD" };
     juce::ToggleButton mainStereoBtn { "MAIN STEREO" };

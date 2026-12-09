@@ -23,7 +23,9 @@ BenBocazStudioProProcessor::BenBocazStudioProProcessor()
     pRoomDeMud       = apvts.getRawParameterValue ("roomDeMud");
     pMainStereo      = apvts.getRawParameterValue ("mainStereo");
     pPairSpread      = apvts.getRawParameterValue ("pairSpread");
+    pRoomAttack      = apvts.getRawParameterValue ("roomAttack");
     pRoomAirTail     = apvts.getRawParameterValue ("roomAirTail");
+    pFanSpeed        = apvts.getRawParameterValue ("fanSpeed");
 
     pSource          = apvts.getRawParameterValue ("source");
     pMonitorType     = apvts.getRawParameterValue ("monitorType");
@@ -104,7 +106,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Room De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Main Mic Stereo", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("pairSpread", "Room Pair Width", 0.0f, 1.5f, 1.0f));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAttack", "Room Attack (Mics 2-4)", 0.0f, 1.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.35f));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "fanSpeed", "Ceiling Fan", juce::StringArray { "OFF", "SLOW", "MED", "FAST" }, 0));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
@@ -333,7 +338,9 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.deMudOn           = loadParam (pRoomDeMud) >= 0.5f;
     cfg.soloMask          = soloMask.load (std::memory_order_relaxed);
     cfg.pairSpread        = loadParam (pPairSpread);
+    cfg.roomAttack        = loadParam (pRoomAttack);
     cfg.roomAirTail       = loadParam (pRoomAirTail);
+    cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
     cfg.roomParallelCrush = parOn && (parRoute == 1);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);
 

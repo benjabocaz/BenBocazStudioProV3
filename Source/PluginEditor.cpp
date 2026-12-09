@@ -1754,9 +1754,9 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
 
         "1. Bonham / Volcano: PHASE SAFE OFF + FAR L/R back + PAR CRUSH on Room.\n"
         "2. Transient-Safe Room: Raise ROOM ATTACK to keep snare punch dry.\n"
-        "3. Psych Room: Click the Ceiling Fan (MED/FAST) to swirl overhead cymbals.",
+        "3. Psych Fan: Set Fan to ALL (or ROOM) in MED/FAST to swirl the whole kit.",
 
-        "1. Synths & Keys: Click Ceiling Fan (SLOW/FAST) for Leslie Doppler swirl.\n"
+        "1. Synths & Keys: Use Ceiling Fan (ROOM / MAIN / ALL) for Leslie swirl.\n"
         "2. Bass Synth Safe: Keep 1:MAIN Mono + DE-MUD ON; Fan protects <140 Hz!\n"
         "3. Blumlein Stereo: Mute 1:MAIN and push 2:ROOM PAIR (Figure-8) wide.",
 
@@ -2190,7 +2190,8 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     pMode     = audioProcessor.apvts.getRawParameterValue ("mode");
     pSource   = audioProcessor.apvts.getRawParameterValue ("source");
-    pFanSpeed = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
+    pFanSpeed  = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
+    pFanTarget = audioProcessor.apvts.getRawParameterValue ("fanTarget");
     pEqType   = audioProcessor.apvts.getRawParameterValue ("eqType");
 
     addAndMakeVisible (vuMeter);
@@ -2314,6 +2315,22 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (phaseAlignBtn);
     addAndMakeVisible (phaseInvBtn);
     addAndMakeVisible (vocalModBtn);
+    fanTargetBtn.setClickingTogglesState (false);
+    fanTargetBtn.onClick = [this]
+    {
+        if (auto* tgtParam = audioProcessor.apvts.getParameter ("fanTarget"))
+        {
+            const int cur  = pFanTarget != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
+            const int next = (cur + 1) % 3;
+            tgtParam->beginChangeGesture();
+            tgtParam->setValueNotifyingHost (tgtParam->convertTo0to1 (static_cast<float> (next)));
+            tgtParam->endChangeGesture();
+            const int spd = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+            updateFanTargetUI (next, spd);
+        }
+    };
+    addAndMakeVisible (fanTargetBtn);
+
     fanCycleBtn.setClickingTogglesState (false);
     fanCycleBtn.onClick = [this]
     {
@@ -2522,7 +2539,10 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     outGainAtt    = std::make_unique<SliderAtt> (v, "outputGain", outGainSlider);
 
     updateSoloButtonsUI();
-    updateFanButtonUI (pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0);
+    const int initFanSpd = pFanSpeed  != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed))  : 0;
+    const int initFanTgt = pFanTarget != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
+    updateFanButtonUI (initFanSpd);
+    updateFanTargetUI (initFanTgt, initFanSpd);
     updateEqFreqLabelsForModel (pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     startTimerHz (12);
@@ -2568,9 +2588,12 @@ void BenBocazStudioProEditor::timerCallback()
     if (modeIdx != lastModeIdx)
         updateModeVisuals (modeIdx);
 
-    const int fanIdx = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+    const int fanIdx = pFanSpeed  != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed))  : 0;
+    const int tgtIdx = pFanTarget != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
     if (fanIdx != lastFanSpeedIdx)
         updateFanButtonUI (fanIdx);
+    if (tgtIdx != lastFanTargetIdx)
+        updateFanTargetUI (tgtIdx, fanIdx);
 
     const int eqM = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
     if (eqM != lastEqModelIdx)
@@ -2596,6 +2619,17 @@ void BenBocazStudioProEditor::updateFanButtonUI (int fanSpeedIdx)
     static constexpr std::array<const char*, 4> labels { "FAN: OFF", "FAN: SLOW", "FAN: MED", "FAN: FAST" };
     fanCycleBtn.setButtonText (labels[static_cast<size_t> (lastFanSpeedIdx)]);
     fanCycleBtn.setToggleState (lastFanSpeedIdx > 0, juce::dontSendNotification);
+    const int tgt = pFanTarget != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
+    updateFanTargetUI (tgt, lastFanSpeedIdx);
+}
+
+void BenBocazStudioProEditor::updateFanTargetUI (int fanTargetIdx, int fanSpeedIdx)
+{
+    lastFanTargetIdx = std::clamp (fanTargetIdx, 0, 2);
+    static constexpr std::array<const char*, 3> tgtLabels { "ROOM", "MAIN", "ALL" };
+    fanTargetBtn.setButtonText (tgtLabels[static_cast<size_t> (lastFanTargetIdx)]);
+    fanTargetBtn.setToggleState (fanSpeedIdx > 0 && lastFanTargetIdx > 0, juce::dontSendNotification);
+    fanTargetBtn.setAlpha (fanSpeedIdx > 0 ? 1.0f : 0.62f);
 }
 
 void BenBocazStudioProEditor::updateEqFreqLabelsForModel (int eqModelIdx)
@@ -2705,6 +2739,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("roomOn", 1.0f);
     setParam ("roomDeMud", 0.0f);
     setParam ("fanSpeed", 0.0f);
+    setParam ("fanTarget", 0.0f);
     setParam ("roomAttack", 0.0f);
     setParam ("mode", 1.0f);
     setParam ("chainOrder", 0.0f);
@@ -2852,7 +2887,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 10: // 11. Synth/Keys - Rhodes Leslie Fan (Fast, Free Delay Swirl)
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 3.0f); setParam ("pairSpread", 1.34f); setParam ("roomAirTail", 0.46f);
+            setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 3.0f); setParam ("fanTarget", 2.0f); setParam ("pairSpread", 1.34f); setParam ("roomAirTail", 0.46f);
             setMics (0.0f, 0.22f, 0.76f, 0.0f, 0.48f, 0.64f, -0.74f, 0.72f, 0.46f, 0.74f, 0.72f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.30f);
@@ -3014,7 +3049,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 27: // 28. Guitar - Out-of-Phase Indie / Funk (Polarity Inv + Fan)
             setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 1.0f); setParam ("roomDeMud", 1.0f);
             setMics (0.0f, 0.10f, 0.90f, -0.18f, 0.22f, 0.62f, -0.68f, 0.42f, 0.34f, 0.68f, 0.48f, 0.34f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.18f);
             setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
@@ -3106,7 +3141,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 36: // 37. Creative - Psych Fan Drum Room (Volcano + Fan MED)
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 2.0f); setParam ("roomAttack", 0.25f);
+            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 2.0f); setParam ("roomAttack", 0.25f);
             setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.58f);
             setMics (0.0f, 0.18f, 0.90f, 0.0f, 0.54f, 0.58f, -0.80f, 0.84f, 0.48f, 0.80f, 0.84f, 0.48f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.28f);
@@ -3144,8 +3179,10 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
     const int finalSrc = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     sourceBox.setSelectedItemIndex (finalSrc, juce::dontSendNotification);
-    const int finalFan = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
+    const int finalFan = pFanSpeed  != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed))  : 0;
+    const int finalTgt = pFanTarget != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
     updateFanButtonUI (finalFan);
+    updateFanTargetUI (finalTgt, finalFan);
     const int finalEq = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
     updateEqFreqLabelsForModel (finalEq);
 }
@@ -3266,6 +3303,7 @@ void BenBocazStudioProEditor::resized()
 
     if (stageExpanded)
     {
+        fanTargetBtn.setBounds  (752,  113, 64,  20);
         fanCycleBtn.setBounds   (822,  113, 98,  20);
         roomDeMudBtn.setBounds  (928,  113, 80,  20);
         mainStereoBtn.setBounds (1016, 113, 114, 20);
@@ -3299,6 +3337,7 @@ void BenBocazStudioProEditor::resized()
     driveLbl.setBounds    (166, 444, 92,  12); driveSlider.setBounds  (176, 458, 70, 82);
 
     // LIVE ROOM 3D STAGE (barra superior con FAN + 7 perillas limpias abajo con ROOM ATTACK)
+    fanTargetBtn.setBounds  (464, 113, 64,  20);
     fanCycleBtn.setBounds   (534, 113, 98,  20);
     roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);

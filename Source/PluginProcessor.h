@@ -97,7 +97,9 @@ private:
     std::atomic<float>* pRoomDeMud = nullptr;
     std::atomic<float>* pMainStereo = nullptr;
     std::atomic<float>* pPairSpread = nullptr;
+    std::atomic<float>* pRoomAttack = nullptr;
     std::atomic<float>* pRoomAirTail = nullptr;
+    std::atomic<float>* pFanSpeed = nullptr;
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;

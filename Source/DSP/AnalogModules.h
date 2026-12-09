@@ -1314,13 +1314,24 @@ public:
                            int midFreqIdx, float midDb,
                            int /*highFreqIdx*/, float highDb)
     {
-        static constexpr std::array<float, 3> lowFreqs  { 60.0f, 110.0f, 220.0f };
-        static constexpr std::array<float, 5> midFreqs  { 350.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f };
-
-        const float fLow = lowFreqs[static_cast<size_t> (std::clamp (lowFreqIdx, 0, 2))];
-        const float fMid = midFreqs[static_cast<size_t> (std::clamp (midFreqIdx, 0, 4))];
+        // 5 frecuencias reales por banda, autenticas para cada modelo de consola
+        static constexpr std::array<std::array<float, 5>, 4> lowFreqTable {{
+            { 35.0f,  60.0f, 110.0f, 220.0f, 300.0f }, // 0: Neve 1073
+            { 20.0f,  30.0f,  60.0f, 100.0f, 160.0f }, // 1: Pultec EQP-1A
+            { 50.0f, 100.0f, 200.0f, 300.0f, 400.0f }, // 2: API 550A
+            { 40.0f,  80.0f, 140.0f, 240.0f, 400.0f }  // 3: SSL 4000E
+        }};
+        static constexpr std::array<std::array<float, 5>, 4> midFreqTable {{
+            { 360.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f }, // 0: Neve 1073
+            { 200.0f, 300.0f,  500.0f,  700.0f, 1500.0f }, // 1: Pultec EQP-1A
+            { 400.0f, 800.0f, 1500.0f, 3000.0f, 5000.0f }, // 2: API 550A
+            { 350.0f, 800.0f, 1800.0f, 3500.0f, 6000.0f }  // 3: SSL 4000E
+        }};
 
         currentModel = std::clamp (eqModel, 0, 3);
+        const auto mIdx = static_cast<size_t> (currentModel);
+        const float fLow = lowFreqTable[mIdx][static_cast<size_t> (std::clamp (lowFreqIdx, 0, 4))];
+        const float fMid = midFreqTable[mIdx][static_cast<size_t> (std::clamp (midFreqIdx, 0, 4))];
 
         const float lowBoost  = std::max (0.0f, lowDb  - 1.5f);
         const float midBoost  = std::max (0.0f, midDb  - 1.5f);
@@ -1344,10 +1355,10 @@ public:
         else if (currentModel == 1)
         {
             charLow.setLowShelf (68.0f, 0.55f, 0.60f);
-            low.setLowShelf     (fLow * 0.86f, lowDb * 1.15f, 0.52f);
+            low.setLowShelf     (fLow, lowDb * 1.12f, 0.54f);
             if (lowDb > 0.3f)
-                pultecDip.setBell (fLow * 2.35f, -std::max (0.0f, lowDb) * 0.50f, 1.05f);
-            mid.setBell (fMid, midDb, 0.54f);
+                pultecDip.setBell (fLow * 2.35f, -std::max (0.0f, lowDb) * 0.48f, 1.05f);
+            mid.setBell (fMid, midDb, 0.56f);
             warmthDrive = std::clamp ((lowBoost + highBoost * 0.6f + midBoost * 0.4f) * 0.018f, 0.0f, 0.34f);
         }
         else if (currentModel == 2)
@@ -1410,9 +1421,15 @@ public:
 
     void updateParameters (int eqModel, int highFreqIdx, float highDb)
     {
-        static constexpr std::array<float, 3> highFreqs { 10000.0f, 12000.0f, 16000.0f };
-        const float fHigh = highFreqs[static_cast<size_t> (std::clamp (highFreqIdx, 0, 2))];
+        static constexpr std::array<std::array<float, 5>, 4> highFreqTable {{
+            { 8000.0f, 10000.0f, 12000.0f, 16000.0f, 20000.0f }, // 0: Neve 1073
+            { 3000.0f,  5000.0f,  8000.0f, 12000.0f, 16000.0f }, // 1: Pultec EQP-1A
+            { 5000.0f,  7000.0f, 10000.0f, 12500.0f, 15000.0f }, // 2: API 550A
+            { 6000.0f,  9000.0f, 12000.0f, 15000.0f, 18000.0f }  // 3: SSL 4000E
+        }};
+
         const int model = std::clamp (eqModel, 0, 3);
+        const float fHigh = highFreqTable[static_cast<size_t> (model)][static_cast<size_t> (std::clamp (highFreqIdx, 0, 4))];
 
         highSoften.setBypass();
 
@@ -1424,7 +1441,7 @@ public:
         else if (model == 1)
         {
             charHigh.setBell (12500.0f, 0.50f, 0.62f);
-            high.setBell     (fHigh * 0.86f, highDb * 1.08f, 0.62f);
+            high.setBell     (fHigh, highDb * 1.06f, 0.62f);
             if (highDb > 0.5f)
                 highSoften.setHighShelf (17500.0f, -std::max (0.0f, highDb) * 0.25f, 0.70f);
         }
@@ -1432,7 +1449,7 @@ public:
         {
             charHigh.setBell (2600.0f, 0.55f, 0.85f);
             const float highQ = 0.72f + std::abs (highDb) * 0.068f;
-            high.setHighShelf (fHigh * 0.88f, highDb, highQ);
+            high.setHighShelf (fHigh, highDb, highQ);
         }
         else
         {

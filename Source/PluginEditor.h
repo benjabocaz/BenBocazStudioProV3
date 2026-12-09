@@ -196,7 +196,6 @@ private:
 
     juce::AudioProcessorValueTreeState& apvts;
     std::atomic<float>* pFanSpeed = nullptr;
-    std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pRoomOn = nullptr;
 
     float bladeAngle = 0.45f;
@@ -298,7 +297,7 @@ private:
     juce::Rectangle<float> getStandTagRect (int idx, juce::Rectangle<float> area) const;
     int findTargetStand (juce::Point<float> pt, juce::Rectangle<float> area, float& outMinDist, bool preferSelected) const;
     void updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area);
-    void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, float scale, float alpha) const;
+    void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
 
     BenBocazStudioProProcessor& processor;
@@ -352,6 +351,7 @@ private:
     void updateFanButtonUI (int fanSpeedIdx);
     void updateFanTargetUI (int fanTargetIdx, int fanSpeedIdx);
     void updateEqFreqLabelsForModel (int eqModelIdx);
+    void updateMonitorBoxForSource (int sourceIdx);
     void updateModeVisuals (int modeIdx);
     void endLinkedFarGesture();
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text,
@@ -369,6 +369,7 @@ private:
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pEqType = nullptr;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
@@ -382,6 +383,7 @@ private:
     int lastFanSpeedIdx = -1;
     int lastFanTargetIdx = -1;
     int lastEqModelIdx = -1;
+    int lastSourceForMonIdx = -1;
     bool lastHqBtnState = true;
     juce::String lastIrName;
 

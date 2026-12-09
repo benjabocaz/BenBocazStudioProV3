@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include <queue>
 
 #if HAS_CUSTOM_ASSETS
  #include "BinaryData.h"
@@ -66,6 +67,138 @@ namespace
         }
 
         img = argb;
+    }
+
+
+    // Recorte inteligente para FRFR Guitar (Blanco), FRFR Bass y Line/Direct (DI):
+    // 1) Respeta transparencia nativa de PNG (recortando bordes vacios).
+    // 2) Si trae fondo verde -> removeGreenScreen.
+    // 3) Si trae fondo uniforme blanco/negro -> flood-fill BFS solo desde el borde exterior (nunca muerde la caja!).
+    void prepareSmartSourceCutout (juce::Image& img)
+    {
+        if (! img.isValid()) return;
+
+        juce::Image argb = img.convertedToFormat (juce::Image::ARGB);
+        const int w = argb.getWidth();
+        const int h = argb.getHeight();
+        if (w < 4 || h < 4) { img = argb; return; }
+
+        bool alreadyTransparent = false;
+        bool isGreenBg = false;
+        int bgR = 255, bgG = 255, bgB = 255;
+
+        {
+            juce::Image::BitmapData data (argb, juce::Image::BitmapData::readOnly);
+            const auto c0 = data.getPixelColour (0, 0);
+            const auto c1 = data.getPixelColour (w - 1, 0);
+            const auto c2 = data.getPixelColour (0, h - 1);
+            const auto c3 = data.getPixelColour (w - 1, h - 1);
+
+            if (c0.getAlpha() < 24 && c1.getAlpha() < 24 && c2.getAlpha() < 24 && c3.getAlpha() < 24)
+                alreadyTransparent = true;
+
+            bgR = (static_cast<int> (c0.getRed())   + c1.getRed()   + c2.getRed()   + c3.getRed())   / 4;
+            bgG = (static_cast<int> (c0.getGreen()) + c1.getGreen() + c2.getGreen() + c3.getGreen()) / 4;
+            bgB = (static_cast<int> (c0.getBlue())  + c1.getBlue()  + c2.getBlue()  + c3.getBlue())  / 4;
+
+            if (! alreadyTransparent && bgG > 90 && (bgG - std::max (bgR, bgB)) > 32)
+                isGreenBg = true;
+        }
+
+        if (isGreenBg)
+        {
+            removeGreenScreen (argb, false);
+        }
+        else if (! alreadyTransparent)
+        {
+            juce::Image::BitmapData data (argb, juce::Image::BitmapData::readWrite);
+            std::vector<std::uint8_t> visited (static_cast<size_t> (w * h), 0);
+            std::queue<int> q;
+
+            auto isBgLike = [&] (int x, int y) noexcept -> bool
+            {
+                const auto px = data.getPixelColour (x, y);
+                const int dr = std::abs (static_cast<int> (px.getRed())   - bgR);
+                const int dg = std::abs (static_cast<int> (px.getGreen()) - bgG);
+                const int db = std::abs (static_cast<int> (px.getBlue())  - bgB);
+                return (dr + dg + db) <= 46;
+            };
+
+            auto pushIfBg = [&] (int x, int y)
+            {
+                const int idx = y * w + x;
+                if (! visited[static_cast<size_t> (idx)] && isBgLike (x, y))
+                {
+                    visited[static_cast<size_t> (idx)] = 1;
+                    q.push (idx);
+                }
+            };
+
+            for (int x = 0; x < w; ++x) { pushIfBg (x, 0); pushIfBg (x, h - 1); }
+            for (int y = 0; y < h; ++y) { pushIfBg (0, y); pushIfBg (w - 1, y); }
+
+            while (! q.empty())
+            {
+                const int idx = q.front();
+                q.pop();
+                const int x = idx % w;
+                const int y = idx / w;
+                data.setPixelColour (x, y, juce::Colour (0x00000000));
+
+                if (x > 0)     pushIfBg (x - 1, y);
+                if (x + 1 < w) pushIfBg (x + 1, y);
+                if (y > 0)     pushIfBg (x, y - 1);
+                if (y + 1 < h) pushIfBg (x, y + 1);
+            }
+
+            for (int y = 1; y < h - 1; ++y)
+            {
+                for (int x = 1; x < w - 1; ++x)
+                {
+                    const size_t idx = static_cast<size_t> (y * w + x);
+                    if (visited[idx]) continue;
+                    const int bgNeighbors = static_cast<int> (visited[idx - 1]) + static_cast<int> (visited[idx + 1])
+                                          + static_cast<int> (visited[idx - static_cast<size_t> (w)])
+                                          + static_cast<int> (visited[idx + static_cast<size_t> (w)]);
+                    if (bgNeighbors > 0)
+                    {
+                        const auto px = data.getPixelColour (x, y);
+                        const int dr = std::abs (static_cast<int> (px.getRed())   - bgR);
+                        const int dg = std::abs (static_cast<int> (px.getGreen()) - bgG);
+                        const int db = std::abs (static_cast<int> (px.getBlue())  - bgB);
+                        const int diff = dr + dg + db;
+                        if (diff < 88)
+                        {
+                            const float a = std::clamp ((static_cast<float> (diff) - 36.0f) / 52.0f, 0.0f, 1.0f);
+                            data.setPixelColour (x, y, px.withMultipliedAlpha (a));
+                        }
+                    }
+                }
+            }
+        }
+
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        {
+            juce::Image::BitmapData data (argb, juce::Image::BitmapData::readOnly);
+            for (int y = 0; y < h; ++y)
+            {
+                for (int x = 0; x < w; ++x)
+                {
+                    if (data.getPixelColour (x, y).getAlpha() > 14)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+        }
+
+        if (maxX >= minX && maxY >= minY)
+            img = argb.getClippedImage ({ minX, minY, maxX - minX + 1, maxY - minY + 1 }).createCopy();
+        else
+            img = argb;
     }
 
     void removeBlackBackground (juce::Image& img)
@@ -151,6 +284,18 @@ SharedStudioAssets::SharedStudioAssets()
                 shangriLaImg = fitImageToMax (img, 1400, 700);
             else if (resName.containsIgnoreCase ("chassis") || resName.containsIgnoreCase ("wood"))
                 chassisImage = fitImageToMax (img, 1600, 1000);
+            else if (resName.containsIgnoreCase ("frfr_guitar"))
+            {
+                auto s = fitImageToMax (img, 480, 480); prepareSmartSourceCutout (s); frfrGuitarImg = s;
+            }
+            else if (resName.containsIgnoreCase ("frfr_bass"))
+            {
+                auto s = fitImageToMax (img, 480, 480); prepareSmartSourceCutout (s); frfrBassImg = s;
+            }
+            else if (resName.containsIgnoreCase ("line_mono") || resName.containsIgnoreCase ("line_direct"))
+            {
+                auto s = fitImageToMax (img, 480, 360); prepareSmartSourceCutout (s); lineDirectImg = s;
+            }
             else if (resName.containsIgnoreCase ("vocals"))
             {
                 auto s = fitImageToMax (img, 520, 520); removeGreenScreen (s, false); sourceImgs[0] = s;
@@ -1943,26 +2088,77 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
     g.fillEllipse (srcFloorX - 66.0f * roomScale, srcFloorY - 7.0f, 132.0f * roomScale, 16.0f);
 
     const int clampedSrc = std::clamp (sourceIdx, 0, 8);
-    const bool hasImgSlot = (clampedSrc < 7);
-    const juce::Image srcImg = hasImgSlot ? assets->sourceImgs[static_cast<size_t> (clampedSrc)] : juce::Image{};
-    if (srcImg.isValid())
+    if (clampedSrc < 7)
     {
-        static constexpr std::array<float, 7> srcHeightRatios { 0.33f, 0.36f, 0.37f, 0.31f, 0.17f, 0.23f, 0.29f };
-        const float drawH  = area.getHeight() * srcHeightRatios[static_cast<size_t> (clampedSrc)] * roomScale;
-        const float aspect = static_cast<float> (srcImg.getWidth()) / std::max (1.0f, static_cast<float> (srcImg.getHeight()));
-        const float drawW  = drawH * aspect;
-        float yNudge = isCabinetSource ? 6.0f : 8.0f;
-        if (clampedSrc == 5)
-            yNudge += drawH * 0.16f;
+        const auto& srcImg = assets->sourceImgs[static_cast<size_t> (clampedSrc)];
+        if (srcImg.isValid())
+        {
+            static constexpr std::array<float, 7> srcHeightRatios { 0.33f, 0.36f, 0.37f, 0.31f, 0.17f, 0.23f, 0.29f };
+            const float drawH  = area.getHeight() * srcHeightRatios[static_cast<size_t> (clampedSrc)] * roomScale;
+            const float aspect = static_cast<float> (srcImg.getWidth()) / std::max (1.0f, static_cast<float> (srcImg.getHeight()));
+            const float drawW  = drawH * aspect;
+            float yNudge = isCabinetSource ? 6.0f : 8.0f;
+            if (clampedSrc == 5)
+                yNudge += drawH * 0.16f;
 
-        juce::Rectangle<float> srcDest (srcFloorX - drawW * 0.5f, srcFloorY - drawH + yNudge, drawW, drawH);
-        g.setOpacity (stageAlpha);
-        g.drawImage (srcImg, srcDest, juce::RectanglePlacement::stretchToFit);
-        g.setOpacity (1.0f);
+            juce::Rectangle<float> srcDest (srcFloorX - drawW * 0.5f, srcFloorY - drawH + yNudge, drawW, drawH);
+            g.setOpacity (stageAlpha);
+            g.drawImage (srcImg, srcDest, juce::RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
+        else if (clampedSrc >= 4)
+        {
+            drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, clampedSrc, monitorIdx, mainStereo, roomScale, stageAlpha);
+        }
     }
-    else if (clampedSrc >= 4)
+    else if (clampedSrc == 7) // Line / Direct (reutiliza source_line_mono.png para Mono y Stereo)
     {
-        drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, clampedSrc, monitorIdx, mainStereo, roomScale, stageAlpha);
+        if (assets->lineDirectImg.isValid())
+        {
+            const float drawH  = area.getHeight() * 0.13f * roomScale;
+            const float aspect = static_cast<float> (assets->lineDirectImg.getWidth()) / std::max (1.0f, static_cast<float> (assets->lineDirectImg.getHeight()));
+            const float drawW  = drawH * aspect;
+            juce::Rectangle<float> dest (srcFloorX - drawW * 0.5f, srcFloorY - drawH + 4.0f, drawW, drawH);
+            g.setOpacity (stageAlpha);
+            g.drawImage (assets->lineDirectImg, dest, juce::RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
+        else
+        {
+            drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, 7, monitorIdx, mainStereo, roomScale, stageAlpha);
+        }
+    }
+    else if (clampedSrc == 8) // FRFR Cab (1 cab en Mono, 2 gabinetes lado a lado en MAIN STEREO!)
+    {
+        const bool isBass15 = (monitorIdx == 1);
+        const auto& frfrImg = (isBass15 && assets->frfrBassImg.isValid()) ? assets->frfrBassImg
+                            : (assets->frfrGuitarImg.isValid() ? assets->frfrGuitarImg : assets->frfrBassImg);
+        if (frfrImg.isValid())
+        {
+            const float drawH  = area.getHeight() * (isBass15 ? 0.24f : 0.20f) * roomScale;
+            const float aspect = static_cast<float> (frfrImg.getWidth()) / std::max (1.0f, static_cast<float> (frfrImg.getHeight()));
+            const float drawW  = drawH * aspect;
+            g.setOpacity (stageAlpha);
+            if (mainStereo)
+            {
+                const float gapX = drawW * 0.62f;
+                const float sw = drawW * 0.92f, sh = drawH * 0.92f;
+                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX - gapX - sw * 0.5f, srcFloorY - sh + 5.0f, sw, sh),
+                             juce::RectanglePlacement::stretchToFit);
+                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX + gapX - sw * 0.5f, srcFloorY - sh + 5.0f, sw, sh),
+                             juce::RectanglePlacement::stretchToFit);
+            }
+            else
+            {
+                g.drawImage (frfrImg, juce::Rectangle<float> (srcFloorX - drawW * 0.5f, srcFloorY - drawH + 5.0f, drawW, drawH),
+                             juce::RectanglePlacement::stretchToFit);
+            }
+            g.setOpacity (1.0f);
+        }
+        else
+        {
+            drawAmpFallback (g, srcFloorX, srcFloorY + 12.0f, 8, monitorIdx, mainStereo, roomScale, stageAlpha);
+        }
     }
 
     static const std::array<juce::String, 9> srcLabels {

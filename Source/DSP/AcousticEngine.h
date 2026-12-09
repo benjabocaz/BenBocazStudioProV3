@@ -904,6 +904,7 @@ struct MultiMicRoomConfig
     int fanTarget = 0;       // 0: ROOM (Mics 2-4), 1: MAIN (1:MAIN + comp), 2: ALL (Leslie total)
 
     bool roomParallelCrush = false;
+    bool mainParallelCrush = false;
     float roomParallelAmt  = 0.45f;
 
     std::array<float, 4> micX    { 0.0f, -0.32f, -0.52f, 0.52f };
@@ -987,6 +988,8 @@ public:
 
         roomAmbComp.prepare (sr);
         roomAmbComp.configure (3, -24.0f, true, true, false);
+        mainParComp.prepare (sr);
+        mainParComp.configure (3, -24.0f, true, true, false);
         chamberAmbComp.prepare (sr);
         chamberAmbComp.configure (3, -24.0f, true, true, false);
 
@@ -1129,7 +1132,7 @@ public:
             // v2.10: 1:MAIN 100% fiel a la consola (sin EQ oculto mainMicVoice); solo fisica real de distancia y sala
             mainMicVoice.setBypass();
             float pairCut = 120.0f, farCut = 160.0f;
-            switch (std::clamp (cfg.sourceIdx, 0, 6))
+            switch (std::clamp (cfg.sourceIdx, 0, 8))
             {
                 case 0:
                     pairCut = 155.0f; farCut = 210.0f;
@@ -1155,6 +1158,14 @@ public:
                 case 6:
                     pairCut = 165.0f; farCut = 220.0f;
                     ambMicVoice.setHighShelf (5500.0f, -2.0f);
+                    break;
+                case 7: // Line / Direct (Full-Range transparente)
+                    pairCut = 110.0f; farCut = 150.0f;
+                    ambMicVoice.setBypass();
+                    break;
+                case 8: // FRFR Cab (Full-Range wedge en piso)
+                    pairCut = 115.0f; farCut = 155.0f;
+                    ambMicVoice.setBypass();
                     break;
             }
             midPhaseHpf.setHighPass (pairCut, 0.7071f);
@@ -1280,12 +1291,14 @@ public:
         float floorErGain = 1.0f;
         float proxMaxDb = 2.4f;
 
-        switch (std::clamp (cfg.sourceIdx, 0, 6))
+        switch (std::clamp (cfg.sourceIdx, 0, 8))
         {
             case 0: srcHeightZ = 1.65f; sideErGain = 0.88f; floorErGain = 0.78f; proxMaxDb = 3.2f; break;
             case 1: srcHeightZ = 0.90f; sideErGain = 1.22f; floorErGain = 1.28f; proxMaxDb = 1.8f; break;
             case 2: srcHeightZ = 1.30f; sideErGain = 1.18f; floorErGain = 0.95f; proxMaxDb = 1.6f; break;
             case 3: srcHeightZ = 1.40f; sideErGain = 1.00f; floorErGain = 0.95f; proxMaxDb = 2.0f; break;
+            case 7: srcHeightZ = 1.35f; sideErGain = 1.00f; floorErGain = 0.90f; proxMaxDb = 1.8f; break;
+            case 8: srcHeightZ = 0.48f; sideErGain = 1.05f; floorErGain = 1.22f; proxMaxDb = 2.2f; break;
             default: srcHeightZ = 0.55f; sideErGain = 1.05f; floorErGain = 1.18f; proxMaxDb = 2.6f; break;
         }
         const float micHeightZ = 1.45f;
@@ -1519,6 +1532,7 @@ public:
         const bool doMainStereo    = cfg.mainStereo;
         const bool doDeMud         = cfg.deMudOn;
         const bool doParCrush      = cfg.roomParallelCrush && (cfg.roomParallelAmt > 0.001f);
+        const bool doMainParCrush  = cfg.mainParallelCrush && (cfg.roomParallelAmt > 0.001f) && stand0Active;
         const int  srcMode         = cfg.sourceIdx;
 
         const bool captureMainTap = (mainTapOut != nullptr)
@@ -1592,7 +1606,7 @@ public:
                 normBuf[k]   = smSumNorm * outGainSign;
 
                 float srcL = dryL, srcR = dryR;
-                if ((srcMode == 0 && ! doMainStereo) || srcMode == 4 || srcMode == 6)
+                if (((srcMode == 0 || srcMode == 7 || srcMode == 8) && ! doMainStereo) || srcMode == 4 || srcMode == 6)
                 {
                     srcL = srcR = 0.5f * (dryL + dryR);
                 }
@@ -1925,6 +1939,10 @@ public:
                     roomAmbComp.processStereoBlock (ambBufL, ambBufR, chunk, cfg.roomParallelAmt, dummyGr);
             }
 
+            // Compresion paralela dedicada exclusivamente a 1:MAIN (PAR ROUTE = Main Mic)
+            if (doMainParCrush)
+                mainParComp.processStereoBlock (mainBufL, mainBufR, chunk, cfg.roomParallelAmt, dummyGr);
+
             // Destino 1 (MAIN): ventilador directo en 1:MAIN + compensacion exacta de retardo en ambBuf
             if (effFanTarget == 1)
                 ceilingFan.processMainWithAmbComp (mainBufL, mainBufR, ambBufL, ambBufR, anyAmbMicActive,
@@ -2189,6 +2207,7 @@ private:
         farLDecor.reset(); farLDecor2.reset(); farRDecor.reset(); farRDecor2.reset();
         mainMicVoice.reset(); ambMicVoice.reset();
         roomAmbComp.reset();
+        mainParComp.reset();
         roomWetCleaner.reset();
         midPhaseHpf.reset(); airPhaseHpf.reset(); deccaPhaseHpf.reset();
         mainProxShelf.reset();
@@ -2351,7 +2370,7 @@ private:
     StereoBiquad chamberInHpf, chamberInLpf, chamberVoicePeak;
     StereoBiquad chamberBoomDip, chamberSubHpf;
     HadamardFDN roomFdn, chamberFdn;
-    VintageCompressor roomAmbComp, chamberAmbComp;
+    VintageCompressor roomAmbComp, mainParComp, chamberAmbComp;
 
     TightStereoDelay preDelay;
     juce::dsp::Convolution customConvolver;

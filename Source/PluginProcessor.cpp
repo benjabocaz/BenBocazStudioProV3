@@ -26,6 +26,7 @@ BenBocazStudioProProcessor::BenBocazStudioProProcessor()
     pRoomAttack      = apvts.getRawParameterValue ("roomAttack");
     pRoomAirTail     = apvts.getRawParameterValue ("roomAirTail");
     pFanSpeed        = apvts.getRawParameterValue ("fanSpeed");
+    pFanTarget       = apvts.getRawParameterValue ("fanTarget");
 
     pSource          = apvts.getRawParameterValue ("source");
     pMonitorType     = apvts.getRawParameterValue ("monitorType");
@@ -110,6 +111,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "fanSpeed", "Ceiling Fan", juce::StringArray { "OFF", "SLOW", "MED", "FAST" }, 0));
+    p.push_back (std::make_unique<juce::AudioParameterChoice> (
+        "fanTarget", "Ceiling Fan Target", juce::StringArray { "ROOM", "MAIN", "ALL" }, 0));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
@@ -341,6 +344,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.roomAttack        = loadParam (pRoomAttack);
     cfg.roomAirTail       = loadParam (pRoomAirTail);
     cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
+    cfg.fanTarget         = static_cast<int> (loadParam (pFanTarget));
     cfg.roomParallelCrush = parOn && (parRoute == 1);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);
 

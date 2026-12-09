@@ -117,7 +117,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
             "Vocals", "Drums", "Ensemble", "Monitors (Swedien)",
-            "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)"
+            "Guitar Cab (Mono)", "Guitar Cab (Stereo)", "Bass Amp (Low End)",
+            "Line / Direct", "FRFR Cab"
         }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "monitorType", "Monitor", juce::StringArray { "Altec Main", "NS-10 Nearfield", "JBL PA Wedge" }, 0));
@@ -190,7 +191,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterBool> ("parCompOn", "Parallel Comp ON", false));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("parCompAmt", "Parallel Blend", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "parCompRoute", "Parallel Target", juce::StringArray { "All Bus", "Room Mics", "Chamber" }, 1));
+        "parCompRoute", "Parallel Target", juce::StringArray { "All Bus", "Room Mics", "Chamber", "Main Mic" }, 1));
 
     // Master Output & Input
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("outputGain", "Output (dB)", -18.0f, 12.0f, 0.0f));
@@ -256,24 +257,26 @@ void BenBocazStudioProProcessor::updateFiltersAndChain (bool force)
         lastVTgt = vTgt;
     }
 
-    const int srcIdx   = static_cast<int> (loadParam (pSource));
-    const int monIdx   = static_cast<int> (loadParam (pMonitorType));
-    const float drvAmt = loadParam (pConsoleDrive);
+    const int srcIdx     = static_cast<int> (loadParam (pSource));
+    const int monIdx     = static_cast<int> (loadParam (pMonitorType));
+    const float drvAmt   = loadParam (pConsoleDrive);
+    const bool mainSt    = loadParam (pMainStereo) >= 0.5f;
 
     const float mic1X = loadParam (pMicX[0]);
     const float mic1Y = loadParam (pMicY[0]);
     const float offAxisAngle = std::atan2 (std::abs (mic1X), 0.25f + mic1Y);
     const float offAxisNorm  = std::clamp (offAxisAngle / (juce::MathConstants<float>::pi * 0.42f), 0.0f, 1.0f);
 
-    if (force || srcIdx != lastSrcIdx || monIdx != lastMonIdx
+    if (force || srcIdx != lastSrcIdx || monIdx != lastMonIdx || mainSt != lastMainStereo
         || std::abs (drvAmt - lastDrvAmt) > 0.002f || std::abs (offAxisNorm - lastOffAxis) > 0.01f)
     {
         monitorVoicing.configure (srcIdx == 3, monIdx, drvAmt, offAxisNorm);
-        cabVoicing.configure (srcIdx, drvAmt, offAxisNorm);
-        lastSrcIdx  = srcIdx;
-        lastMonIdx  = monIdx;
-        lastDrvAmt  = drvAmt;
-        lastOffAxis = offAxisNorm;
+        cabVoicing.configure (srcIdx, monIdx, drvAmt, offAxisNorm, mainSt);
+        lastSrcIdx     = srcIdx;
+        lastMonIdx     = monIdx;
+        lastDrvAmt     = drvAmt;
+        lastOffAxis    = offAxisNorm;
+        lastMainStereo = mainSt;
     }
 
     const int eqType      = static_cast<int> (loadParam (pEqType));
@@ -346,6 +349,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
     cfg.fanTarget         = static_cast<int> (loadParam (pFanTarget));
     cfg.roomParallelCrush = parOn && (parRoute == 1);
+    cfg.mainParallelCrush = parOn && (parRoute == 3);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);
 
     cfg.micX    = { loadParam (pMicX[0]), loadParam (pMicX[1]), loadParam (pMicX[2]), loadParam (pMicX[3]) };

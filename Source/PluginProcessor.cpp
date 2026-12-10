@@ -27,6 +27,7 @@ BenBocazStudioProProcessor::BenBocazStudioProProcessor()
     pRoomAirTail     = apvts.getRawParameterValue ("roomAirTail");
     pFanSpeed        = apvts.getRawParameterValue ("fanSpeed");
     pFanTarget       = apvts.getRawParameterValue ("fanTarget");
+    pFanReverse      = apvts.getRawParameterValue ("fanReverse");
 
     pSource          = apvts.getRawParameterValue ("source");
     pMonitorType     = apvts.getRawParameterValue ("monitorType");
@@ -102,7 +103,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalInGain",  "Mic Mod Input (dB)",  -18.0f, 18.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("vocalOutGain", "Mic Mod Output (dB)", -18.0f, 18.0f, 0.0f));
 
-    // Sala Rustica independiente, 7 Fuentes, Estereo, DE-MUD (solo Sala) y AIR / TAIL
+    // Sala Rustica independiente, 9 Fuentes, Estereo, DE-MUD (solo Sala), AIR / TAIL y Ventilador de Techo
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomOn", "Room Stage Power", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("roomDeMud", "Room De-Mud", false));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("mainStereo", "Main Mic Stereo", false));
@@ -110,9 +111,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAttack", "Room Attack (Mics 2-4)", 0.0f, 1.0f, 0.0f));
     p.push_back (std::make_unique<juce::AudioParameterFloat> ("roomAirTail", "Room Air / Tail", 0.0f, 1.0f, 0.35f));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
-        "fanSpeed", "Ceiling Fan", juce::StringArray { "OFF", "SLOW", "MED", "FAST" }, 0));
+        "fanSpeed", "Ceiling Fan", juce::StringArray { "OFF", "SLOW", "MED", "FAST", "DRIFT" }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "fanTarget", "Ceiling Fan Target", juce::StringArray { "ROOM", "MAIN", "ALL" }, 0));
+    p.push_back (std::make_unique<juce::AudioParameterBool> ("fanReverse", "Ceiling Fan Reverse", false));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
@@ -348,6 +350,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.roomAirTail       = loadParam (pRoomAirTail);
     cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
     cfg.fanTarget         = static_cast<int> (loadParam (pFanTarget));
+    cfg.fanReverse        = loadParam (pFanReverse) >= 0.5f;
     cfg.roomParallelCrush = parOn && (parRoute == 1);
     cfg.mainParallelCrush = parOn && (parRoute == 3);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);

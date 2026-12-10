@@ -1758,17 +1758,23 @@ void CeilingFanOverlay::timerCallback()
         ++audioIdleTicks;
     }
 
+    const bool playing   = processor.isHostPlaying();
     const bool audioLive = (audioIdleTicks < 6);
     float targetHz = 0.0f;
 
-    if (audioLive && roomOn)
+    if (! playing || ! roomOn || spd == 0)
+    {
+        // En Stop del DAW el ventilador desacelera suave por inercia y queda en 0% GPU
+        targetHz = 0.0f;
+    }
+    else if (audioLive)
     {
         // Sincronia real 1:1 con la inercia fisica del DSP (frena, pausa e invierte en DRIFT!)
         targetHz = std::clamp (processor.getFanVisualHz() * 0.78f, -3.8f, 3.8f);
     }
-    else if (spd > 0)
+    else
     {
-        // Respaldo visual suave si el transporte/audio del DAW esta pausado
+        // Transporte en Play pero pista aun en silencio (Auto-Sleep): giro visual coherente
         const float dir = rev ? -1.0f : 1.0f;
         if (spd == 4)
         {
@@ -1784,10 +1790,10 @@ void CeilingFanOverlay::timerCallback()
         }
     }
 
-    if (spd == 0 && std::abs (targetHz) < 0.01f && std::abs (visualHz) < 0.015f)
+    if (std::abs (targetHz) < 0.01f && std::abs (visualHz) < 0.015f)
     {
         visualHz = 0.0f;
-        return; // 0% GPU cuando el ventilador esta detenido!
+        return; // 0% GPU cuando el ventilador esta detenido o el DAW en Stop!
     }
 
     const float accel = audioLive ? 0.35f : ((std::abs (targetHz) > std::abs (visualHz)) ? 0.10f : 0.07f);
@@ -3017,14 +3023,25 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     };
     addAndMakeVisible (presetBox);
 
-    snapCenterBtn.setToggleState (true, juce::dontSendNotification);
-    snapCenterBtn.onClick = [this] { roomPad.setSnapToCenter (snapCenterBtn.getToggleState()); };
+    const bool savedSnap = static_cast<bool> (audioProcessor.apvts.state.getProperty ("snapCenter", true));
+    snapCenterBtn.setToggleState (savedSnap, juce::dontSendNotification);
+    roomPad.setSnapToCenter (savedSnap);
+    snapCenterBtn.onClick = [this]
+    {
+        const bool st = snapCenterBtn.getToggleState();
+        roomPad.setSnapToCenter (st);
+        audioProcessor.apvts.state.setProperty ("snapCenter", st, nullptr);
+    };
     addAndMakeVisible (snapCenterBtn);
 
-    link34Btn.setToggleState (true, juce::dontSendNotification);
+    const bool savedLink = static_cast<bool> (audioProcessor.apvts.state.getProperty ("link34", true));
+    link34Btn.setToggleState (savedLink, juce::dontSendNotification);
+    roomPad.setLinkAirDecca (savedLink);
     link34Btn.onClick = [this]
     {
-        roomPad.setLinkAirDecca (link34Btn.getToggleState());
+        const bool st = link34Btn.getToggleState();
+        roomPad.setLinkAirDecca (st);
+        audioProcessor.apvts.state.setProperty ("link34", st, nullptr);
         updateEqSlotHeaderUI();
     };
     addAndMakeVisible (link34Btn);
@@ -3383,6 +3400,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setActiveEqSlot (0);
     updateMonitorBoxForSource  (pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
+    lastStateRevision = audioProcessor.getStateRevision();
     startTimerHz (12);
 }
 
@@ -3402,10 +3420,32 @@ void BenBocazStudioProEditor::endLinkedFarGesture()
     linkedFarPartnerIdx = -1;
 }
 
+void BenBocazStudioProEditor::syncUiPrefsFromState()
+{
+    const auto rev = audioProcessor.getStateRevision();
+    if (rev == lastStateRevision)
+        return;
+    lastStateRevision = rev;
+
+    const bool savedSnap = static_cast<bool> (audioProcessor.apvts.state.getProperty ("snapCenter", true));
+    snapCenterBtn.setToggleState (savedSnap, juce::dontSendNotification);
+    roomPad.setSnapToCenter (savedSnap);
+
+    const bool savedLink = static_cast<bool> (audioProcessor.apvts.state.getProperty ("link34", true));
+    link34Btn.setToggleState (savedLink, juce::dontSendNotification);
+    roomPad.setLinkAirDecca (savedLink);
+    updateEqSlotHeaderUI();
+
+    const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
+    presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
+}
+
 void BenBocazStudioProEditor::timerCallback()
 {
     if (! isShowing())
         return;
+
+    syncUiPrefsFromState();
 
     if (sourceBox.isPopupActive())
     {

@@ -465,6 +465,7 @@ private:
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
+    void syncUiPrefsFromState();
     void updateSelectedStandButtonsUI (int selIdx);
     void updateHqModeButtonText();
     void updateFanButtonUI (int fanSpeedIdx);
@@ -513,6 +514,7 @@ private:
     int lastEqModelIdx = -1;
     int lastSourceForMonIdx = -1;
     bool lastHqBtnState = true;
+    std::uint32_t lastStateRevision = 0;
     juce::String lastIrName;
 
     juce::Label presetLbl;

@@ -482,11 +482,14 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0) return;
 
-    bool hostPlaying = true; // Respaldo solo si el host no provee transporte
+    bool hostTransportRunning = true; // Respaldo solo si el host no provee transporte
     if (auto* ph = getPlayHead())
         if (const auto pos = ph->getPosition())
-            hostPlaying = pos->getIsPlaying();
-    hostPlayingAtomic.store (hostPlaying, std::memory_order_relaxed);
+            hostTransportRunning = pos->getIsPlaying() || pos->getIsRecording();
+
+    if (hostTransportRunning && ! wasHostTransportRunning)
+        acousticEngine.notifyTransportStarted();
+    wasHostTransportRunning = hostTransportRunning;
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
@@ -497,7 +500,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         silentSamplesCount = 0;
     }
 
-    // Detector liviano de entrada para Smart Auto-Sleep (-100 dBFS = 1e-5)
+    // Detector liviano de entrada para Smart Auto-Sleep + Input Monitoring / MIDI sin Play (-100 dBFS = 1e-5)
     float maxInAbs = 0.0f;
     const int scanCh = std::min (2, buffer.getNumChannels());
     for (int ch = 0; ch < scanCh; ++ch)
@@ -515,7 +518,13 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         isSleeping = false;
         silentSamplesCount = 0;
     }
-    else if (isSleeping)
+
+    // El Fan corre en Play/Record O cuando entra audio en Input Monitoring / teclado MIDI (Command+K o fisico);
+    // cuando la pista esta detenida y dormida en silencio, se apaga a 0% GPU.
+    const bool fanShouldRun = hostTransportRunning || (! isSleeping);
+    hostPlayingAtomic.store (fanShouldRun, std::memory_order_relaxed);
+
+    if (maxInAbs <= 1.0e-5f && isSleeping)
     {
         buffer.clear();
         outputVuDb.store (-60.0f, std::memory_order_relaxed);

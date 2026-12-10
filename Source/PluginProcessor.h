@@ -41,6 +41,10 @@ public:
     float getOutputVuDb() const { return outputVuDb.load (std::memory_order_relaxed); }
     float getCompGrDb() const { return consoleChain.getMainCompGrDb(); }
 
+    // Telemetria lock-free del ventilador de techo (velocidad real con signo e inercia DRIFT)
+    float getFanVisualHz() const noexcept           { return acousticEngine.getFanVisualHz(); }
+    std::uint32_t getFanHeartbeat() const noexcept  { return acousticEngine.getFanHeartbeat(); }
+
     // Mascara de 4 bits para Solo Multiple (bit 0 = mic 1 .. bit 3 = mic 4; 0 = sin solo)
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const { return soloMask.load (std::memory_order_relaxed); }
@@ -101,6 +105,7 @@ private:
     std::atomic<float>* pRoomAirTail = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
+    std::atomic<float>* pFanReverse = nullptr;
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;

@@ -236,6 +236,9 @@ void BenBocazStudioProProcessor::prepareToPlay (double sampleRate, int samplesPe
     lastHqMode = hqMode;
     setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
 
+    silentSamplesCount = 0;
+    isSleeping = false;
+
     updateFiltersAndChain (true);
 }
 
@@ -410,6 +413,40 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0) return;
 
+    const bool hqMode = loadParam (pHqMode) >= 0.5f;
+    if (hqMode != lastHqMode)
+    {
+        lastHqMode = hqMode;
+        setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
+        isSleeping = false;
+        silentSamplesCount = 0;
+    }
+
+    // Detector liviano de entrada para Smart Auto-Sleep (-100 dBFS = 1e-5)
+    float maxInAbs = 0.0f;
+    const int scanCh = std::min (2, buffer.getNumChannels());
+    for (int ch = 0; ch < scanCh; ++ch)
+    {
+        const auto* rPtr = buffer.getReadPointer (ch);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float a = std::abs (rPtr[i]);
+            if (a > maxInAbs) maxInAbs = a;
+        }
+    }
+
+    if (maxInAbs > 1.0e-5f)
+    {
+        isSleeping = false;
+        silentSamplesCount = 0;
+    }
+    else if (isSleeping)
+    {
+        buffer.clear();
+        outputVuDb.store (-60.0f, std::memory_order_relaxed);
+        return;
+    }
+
     if (getTotalNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
         buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
 
@@ -417,13 +454,6 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     smoothedInGain.setTargetValue (targetInGain);
     if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
         smoothedInGain.applyGain (buffer, numSamples);
-
-    const bool hqMode = loadParam (pHqMode) >= 0.5f;
-    if (hqMode != lastHqMode)
-    {
-        lastHqMode = hqMode;
-        setLatencySamples (hqMode ? consoleChain.getOversampledLatencySamples() : 0);
-    }
 
     updateFiltersAndChain (false);
 
@@ -511,6 +541,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const int numCh = std::min (2, buffer.getNumChannels());
     float sumSqL = 0.0f;
     float sumSqR = 0.0f;
+    float maxOutAbs = 0.0f;
 
     if (numCh == 2)
     {
@@ -526,6 +557,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                 xL = (xL >= 0.0f) ? sh : -sh;
                 dataL[i] = xL;
             }
+            if (axL > maxOutAbs) maxOutAbs = axL;
             sumSqL += xL * xL;
 
             float xR = dataR[i];
@@ -536,6 +568,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                 xR = (xR >= 0.0f) ? sh : -sh;
                 dataR[i] = xR;
             }
+            if (axR > maxOutAbs) maxOutAbs = axR;
             sumSqR += xR * xR;
         }
     }
@@ -552,6 +585,7 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                 xL = (xL >= 0.0f) ? sh : -sh;
                 dataL[i] = xL;
             }
+            if (axL > maxOutAbs) maxOutAbs = axL;
             sumSqL += xL * xL;
         }
     }
@@ -559,6 +593,18 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const float invN = 1.0f / static_cast<float> (numSamples);
     const float rms = 0.5f * (std::sqrt (sumSqL * invN) + std::sqrt (sumSqR * invN));
     outputVuDb.store (AnalogDspFast::fastGainToDb (rms + 1e-6f), std::memory_order_relaxed);
+
+    // Entra a reposo (0.0% CPU) solo cuando ENTRADA y SALIDA llevan 1.2s bajo -96.5 dBFS (0 colas cortadas!)
+    if (maxInAbs <= 1.0e-5f && maxOutAbs <= 1.5e-5f)
+    {
+        silentSamplesCount += numSamples;
+        if (silentSamplesCount >= static_cast<int> (currentSampleRate * 1.2))
+            isSleeping = true;
+    }
+    else
+    {
+        silentSamplesCount = 0;
+    }
 }
 
 juce::AudioProcessorEditor* BenBocazStudioProProcessor::createEditor()
@@ -588,6 +634,8 @@ void BenBocazStudioProProcessor::setStateInformation (const void* data, int size
                 acousticEngine.loadCustomImpulseResponse (irFile);
         }
 
+        silentSamplesCount = 0;
+        isSleeping = false;
         updateFiltersAndChain (true);
     }
 }

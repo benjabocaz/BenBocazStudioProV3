@@ -450,6 +450,17 @@ private:
     bool stageStaticDirty = true;
 };
 
+//==============================================================================
+// ScaledCanvasRoot (Contenedor logico 1260x790 escalable suavemente tipo Safari)
+//==============================================================================
+class ScaledCanvasRoot : public juce::Component
+{
+public:
+    ScaledCanvasRoot() { setOpaque (true); }
+    std::function<void (juce::Graphics&)> onPaint;
+    void paint (juce::Graphics& g) override { if (onPaint) onPaint (g); }
+};
+
 class BenBocazStudioProEditor : public juce::AudioProcessorEditor,
                                 private juce::Timer
 {
@@ -462,6 +473,7 @@ public:
 
 private:
     void timerCallback() override;
+    void layoutControls();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void updateSoloButtonsUI();
@@ -486,6 +498,7 @@ private:
     BenBocazStudioProProcessor& audioProcessor;
     juce::SharedResourcePointer<SharedStudioAssets> assets;
     RusticStudioLookAndFeel rusticLAF;
+    ScaledCanvasRoot canvasRoot;
     AnalogVuMeter vuMeter;
     Studio4MicStagePad roomPad;
 
@@ -500,6 +513,7 @@ private:
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
+    float lastSavedUiScale = 1.0f;
     int activeEqSlot = 0;  // 0: MAIN, 1: MIC 2 (PAIR), 2: MIC 3 (FAR L), 3: MIC 4 (FAR R)
     bool isSwitchingEqSlot = false;
     bool syncingFarGains = false;

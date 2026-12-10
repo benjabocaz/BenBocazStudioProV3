@@ -354,15 +354,15 @@ SharedStudioAssets::SharedStudioAssets()
 #endif
 }
 
-const juce::Image& SharedStudioAssets::getOrLoadRoomRaw (int visualSlot)
+juce::Image SharedStudioAssets::loadRoomRawTemp (int visualSlot) const
 {
     const auto slot = static_cast<size_t> (std::clamp (visualSlot, 0, 3));
-    if (! roomRawCache[slot].isValid() && roomResIdx[slot] >= 0)
+    if (roomResIdx[slot] >= 0)
     {
         if (auto img = loadBinaryResourceImage (roomResIdx[slot]); img.isValid())
-            roomRawCache[slot] = fitImageToMax (img, 1400, 700);
+            return fitImageToMax (img, 1400, 700);
     }
-    return roomRawCache[slot];
+    return {};
 }
 
 const juce::Image& SharedStudioAssets::getSourceImage (int idx)
@@ -805,24 +805,24 @@ const juce::Image& SharedStudioAssets::getOrCreateStageRoomBg (int roomIdx, int 
     {
         if (wallsLive != 0)
         {
-            const auto& vOpen = getOrLoadRoomRaw (3);
-            activeRoom = vOpen.isValid() ? vOpen : getOrLoadRoomRaw (2);
+            activeRoom = loadRoomRawTemp (3);
+            if (! activeRoom.isValid()) activeRoom = loadRoomRawTemp (2);
         }
         else
         {
-            const auto& vClosed = getOrLoadRoomRaw (2);
-            activeRoom = vClosed.isValid() ? vClosed : getOrLoadRoomRaw (3);
+            activeRoom = loadRoomRawTemp (2);
+            if (! activeRoom.isValid()) activeRoom = loadRoomRawTemp (3);
         }
     }
     else if (rIdx == 1)
     {
-        const auto& cImg = getOrLoadRoomRaw (1);
-        activeRoom = cImg.isValid() ? cImg : getOrLoadRoomRaw (0);
+        activeRoom = loadRoomRawTemp (1);
+        if (! activeRoom.isValid()) activeRoom = loadRoomRawTemp (0);
     }
     else
     {
-        const auto& sImg = getOrLoadRoomRaw (0);
-        activeRoom = sImg.isValid() ? sImg : getOrLoadRoomRaw (1);
+        activeRoom = loadRoomRawTemp (0);
+        if (! activeRoom.isValid()) activeRoom = loadRoomRawTemp (1);
     }
 
     if (activeRoom.isValid())
@@ -981,9 +981,44 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
 //==============================================================================
 // AnalogHpfKnob (Hardware HPF con serigrafia de frecuencias y peso tactil 420px)
 //==============================================================================
+void StudioEqSlotButton::paintButton (juce::Graphics& g, bool isOver, bool)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (selected ? juce::Colour (0xff2b2016) : (isOver ? juce::Colour (0xff231a13) : juce::Colour (0xff15100c)));
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (selected ? accent : juce::Colour (0xff594633));
+    g.drawRoundedRectangle (r, 4.0f, selected ? 1.4f : 0.9f);
+
+    const float ledR = 2.7f;
+    const float ledX = r.getX() + 7.0f;
+    const float ledY = r.getCentreY();
+    if (moduleActive)
+    {
+        g.setColour (accent.withAlpha (0.42f));
+        g.fillEllipse (ledX - ledR * 1.9f, ledY - ledR * 1.9f, ledR * 3.8f, ledR * 3.8f);
+        g.setColour (accent.brighter (0.3f));
+    }
+    else
+    {
+        g.setColour (juce::Colour (0xff423426));
+    }
+    g.fillEllipse (ledX - ledR, ledY - ledR, ledR * 2.0f, ledR * 2.0f);
+
+    g.setColour (selected ? juce::Colour (0xfffff3d9) : juce::Colour (0xffbba78c));
+    g.setFont (juce::Font (juce::FontOptions (8.2f).withStyle ("Bold")));
+    g.drawText (getName(), r.withTrimmedLeft (11.5f), juce::Justification::centred);
+}
+
 AnalogHpfKnob::AnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef)
 {
-    if (auto* p = apvtsRef.getParameter ("eqHpf"))
+    rebindParameter (apvtsRef, "eqHpf");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void AnalogHpfKnob::rebindParameter (juce::AudioProcessorValueTreeState& apvtsRef, const juce::String& paramId)
+{
+    hpfAtt.reset();
+    if (auto* p = apvtsRef.getParameter (paramId))
     {
         hpfAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float v)
         {
@@ -992,7 +1027,6 @@ AnalogHpfKnob::AnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef)
         });
         hpfAtt->sendInitialUpdate();
     }
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
 float AnalogHpfKnob::valueToAngle (float hz) const noexcept
@@ -1104,6 +1138,7 @@ void AnalogHpfKnob::mouseDrag (const juce::MouseEvent& e)
     const float deltaNorm = (dragStartY - e.position.y) / sens;
     const float nextHz = std::clamp (dragStartHz + deltaNorm * 280.0f, 20.0f, 300.0f);
     hpfAtt->setValueAsPartOfGesture (nextHz);
+    if (onUserValueChanged) onUserValueChanged (nextHz);
 }
 
 void AnalogHpfKnob::mouseUp (const juce::MouseEvent&)
@@ -1116,14 +1151,19 @@ void AnalogHpfKnob::mouseUp (const juce::MouseEvent&)
 void AnalogHpfKnob::mouseDoubleClick (const juce::MouseEvent&)
 {
     if (hpfAtt)
+    {
         hpfAtt->setValueAsCompleteGesture (20.0f);
+        if (onUserValueChanged) onUserValueChanged (20.0f);
+    }
 }
 
 void AnalogHpfKnob::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
     if (! hpfAtt || std::abs (wheel.deltaY) < 1e-4f) return;
     const float step = (wheel.deltaY > 0.0f ? 6.0f : -6.0f);
-    hpfAtt->setValueAsCompleteGesture (std::clamp (currentHz + step, 20.0f, 300.0f));
+    const float nextHz = std::clamp (currentHz + step, 20.0f, 300.0f);
+    hpfAtt->setValueAsCompleteGesture (nextHz);
+    if (onUserValueChanged) onUserValueChanged (nextHz);
 }
 
 //==============================================================================
@@ -1137,6 +1177,16 @@ DualConcentricEqKnob::DualConcentricEqKnob (juce::AudioProcessorValueTreeState& 
                                             const juce::StringArray& freqLabelsList)
     : title (titleText), unitLabel (unitText), freqLabels (freqLabelsList)
 {
+    rebindParameters (apvtsRef, gainParamId, freqParamId);
+}
+
+void DualConcentricEqKnob::rebindParameters (juce::AudioProcessorValueTreeState& apvtsRef,
+                                             const juce::String& gainParamId,
+                                             const juce::String& freqParamId)
+{
+    gainAtt.reset();
+    freqAtt.reset();
+
     if (auto* gp = apvtsRef.getParameter (gainParamId))
     {
         gainAtt = std::make_unique<juce::ParameterAttachment> (*gp, [this] (float v)
@@ -1347,6 +1397,7 @@ void DualConcentricEqKnob::mouseDown (const juce::MouseEvent& e)
     if (clickedLbl >= 0 && freqAtt)
     {
         freqAtt->setValueAsCompleteGesture (static_cast<float> (clickedLbl));
+        if (onUserFreqChanged) onUserFreqChanged (clickedLbl);
         return;
     }
 
@@ -1381,6 +1432,7 @@ void DualConcentricEqKnob::mouseDrag (const juce::MouseEvent& e)
         float nextDb = std::clamp (dragStartGain + deltaDb, -12.0f, 12.0f);
         if (std::abs (nextDb) < 0.14f) nextDb = 0.0f; // Micro-detent suave en 0.0 dB
         gainAtt->setValueAsPartOfGesture (nextDb);
+        if (onUserGainChanged) onUserGainChanged (nextDb);
     }
     else if (dragTarget == DragTarget::OuterFreq && freqAtt)
     {
@@ -1389,7 +1441,10 @@ void DualConcentricEqKnob::mouseDrag (const juce::MouseEvent& e)
         const int maxIdx = std::max (0, freqLabels.size() - 1);
         const int nextIdx = std::clamp (dragStartFreq + step, 0, maxIdx);
         if (nextIdx != freqIdx)
+        {
             freqAtt->setValueAsPartOfGesture (static_cast<float> (nextIdx));
+            if (onUserFreqChanged) onUserFreqChanged (nextIdx);
+        }
     }
 }
 
@@ -1408,7 +1463,10 @@ void DualConcentricEqKnob::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const float d = e.position.getDistanceFrom (getDialCentre());
     if (d <= getInnerRadius() + 2.0f && gainAtt)
+    {
         gainAtt->setValueAsCompleteGesture (0.0f);
+        if (onUserGainChanged) onUserGainChanged (0.0f);
+    }
 }
 
 void DualConcentricEqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -1418,13 +1476,17 @@ void DualConcentricEqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce
     if (d <= getInnerRadius() + 1.5f && gainAtt)
     {
         const float step = (wheel.deltaY > 0.0f ? 0.4f : -0.4f);
-        gainAtt->setValueAsCompleteGesture (std::clamp (gainDb + step, -12.0f, 12.0f));
+        const float nextDb = std::clamp (gainDb + step, -12.0f, 12.0f);
+        gainAtt->setValueAsCompleteGesture (nextDb);
+        if (onUserGainChanged) onUserGainChanged (nextDb);
     }
     else if (freqAtt)
     {
         const int maxIdx = std::max (0, freqLabels.size() - 1);
         const int step = (wheel.deltaY > 0.0f ? 1 : -1);
-        freqAtt->setValueAsCompleteGesture (static_cast<float> (std::clamp (freqIdx + step, 0, maxIdx)));
+        const int nextIdx = std::clamp (freqIdx + step, 0, maxIdx);
+        freqAtt->setValueAsCompleteGesture (static_cast<float> (nextIdx));
+        if (onUserFreqChanged) onUserFreqChanged (nextIdx);
     }
 }
 
@@ -2041,6 +2103,7 @@ void Studio4MicStagePad::timerCallback()
     {
         lastSnapshot = cur;
         snapshotInitialized = true;
+        stageStaticDirty = true;
         repaint();
     }
 }
@@ -2055,6 +2118,7 @@ void Studio4MicStagePad::setSelectedStand (int idx)
     if (selectedStand != clamped)
     {
         selectedStand = clamped;
+        stageStaticDirty = true;
         if (onSelectedStandChanged) onSelectedStandChanged (selectedStand);
         repaint();
     }
@@ -2380,11 +2444,20 @@ void Studio4MicStagePad::resized()
     fanOverlay.setBounds ((getWidth() - fanW) / 2, 18, fanW, fanH);
 }
 
-void Studio4MicStagePad::paint (juce::Graphics& g)
+void Studio4MicStagePad::rebuildStageStaticCache (int w, int h)
 {
+    const int cw = std::max (1, w);
+    const int ch = std::max (1, h);
+    constexpr int retinaScale = 2;
+
+    stageStaticCache = juce::Image (juce::Image::RGB, cw * retinaScale, ch * retinaScale, true);
+    juce::Graphics g (stageStaticCache);
+    g.addTransform (juce::AffineTransform::scale (static_cast<float> (retinaScale)));
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+
     g.fillAll (juce::Colour (0xff1a1511));
 
-    auto area = getLocalBounds().toFloat().reduced (2.0f);
+    auto area = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (cw), static_cast<float> (ch)).reduced (2.0f);
     const bool roomIsOn   = loadP (pRoomOn) >= 0.5f;
     const int modeIdx     = static_cast<int> (loadP (pMode));
     const int roomIdx     = std::clamp (static_cast<int> (loadP (pRoom)), 0, 2);
@@ -2725,6 +2798,29 @@ void Studio4MicStagePad::paint (juce::Graphics& g)
         g.setColour (phaseOk ? juce::Colour (0xff8ce08e) : juce::Colour (0xffe8a94c));
         g.drawText (phaseOk ? "[OK] PHASE LOCKED" : "[!] FREE DELAY", topBar, juce::Justification::centredRight);
     }
+
+    stageStaticW = cw;
+    stageStaticH = ch;
+    stageStaticDirty = false;
+}
+
+void Studio4MicStagePad::paint (juce::Graphics& g)
+{
+    const int w = getWidth();
+    const int h = getHeight();
+    if (w <= 0 || h <= 0) return;
+
+    const auto cur = captureSnapshot();
+    if (stageStaticDirty || ! stageStaticCache.isValid() || stageStaticW != w || stageStaticH != h
+        || ! snapshotInitialized || cur.differsFrom (lastSnapshot))
+    {
+        lastSnapshot = cur;
+        snapshotInitialized = true;
+        rebuildStageStaticCache (w, h);
+    }
+
+    // Blit unico 2x recortado automaticamente por CoreGraphics al dirtyRect (ej. ~158x46 bajo el ventilador!)
+    g.drawImage (stageStaticCache, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
 void Studio4MicStagePad::mouseMove (const juce::MouseEvent& e)
@@ -2737,6 +2833,7 @@ void Studio4MicStagePad::mouseMove (const juce::MouseEvent& e)
     if (newHover != hoveredStand)
     {
         hoveredStand = newHover;
+        stageStaticDirty = true;
         setMouseCursor (hoveredStand >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
@@ -2744,9 +2841,8 @@ void Studio4MicStagePad::mouseMove (const juce::MouseEvent& e)
 
 void Studio4MicStagePad::mouseExit (const juce::MouseEvent&)
 {
-    hoveredStand = -1;
+    if (hoveredStand != -1) { hoveredStand = -1; stageStaticDirty = true; repaint(); }
     if (! isDragging) setMouseCursor (juce::MouseCursor::NormalCursor);
-    repaint();
 }
 
 void Studio4MicStagePad::mouseDown (const juce::MouseEvent& e)
@@ -2849,7 +2945,15 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     pFanSpeed   = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
     pFanTarget  = audioProcessor.apvts.getRawParameterValue ("fanTarget");
     pFanReverse = audioProcessor.apvts.getRawParameterValue ("fanReverse");
-    pEqType   = audioProcessor.apvts.getRawParameterValue ("eqType");
+    pEqSlotOn[0]   = audioProcessor.apvts.getRawParameterValue ("eqOn");
+    pEqSlotType[0] = audioProcessor.apvts.getRawParameterValue ("eqType");
+    for (int m = 2; m <= 4; ++m)
+    {
+        const auto sIdx = static_cast<size_t> (m - 1);
+        const juce::String pfx = "eqMic" + juce::String (m);
+        pEqSlotOn[sIdx]   = audioProcessor.apvts.getRawParameterValue (pfx + "On");
+        pEqSlotType[sIdx] = audioProcessor.apvts.getRawParameterValue (pfx + "Type");
+    }
 
     addAndMakeVisible (vuMeter);
     addAndMakeVisible (roomPad);
@@ -2918,7 +3022,11 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     addAndMakeVisible (snapCenterBtn);
 
     link34Btn.setToggleState (true, juce::dontSendNotification);
-    link34Btn.onClick = [this] { roomPad.setLinkAirDecca (link34Btn.getToggleState()); };
+    link34Btn.onClick = [this]
+    {
+        roomPad.setLinkAirDecca (link34Btn.getToggleState());
+        updateEqSlotHeaderUI();
+    };
     addAndMakeVisible (link34Btn);
 
     centerSelBtn.onClick = [this] { roomPad.centerStand (roomPad.getSelectedStand()); };
@@ -3045,6 +3153,68 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (eqTypeBox,    { "Neve 1073 (British)", "Pultec EQP-1A (Tube)", "API 550A (Punch)", "SSL 4000E (Clean)" }, eqTypeLbl, "EQ MODEL");
     setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber", "Main Mic" }, parRouteLbl, "PAR ROUTE");
+
+    eqSlotMainBtn.onClick = [this] { setActiveEqSlot (0); };
+    eqSlotMic2Btn.onClick = [this] { setActiveEqSlot (1); };
+    eqSlotMic3Btn.onClick = [this] { setActiveEqSlot (2); };
+    eqSlotMic4Btn.onClick = [this] { setActiveEqSlot (3); };
+    addAndMakeVisible (eqSlotMainBtn);
+    addAndMakeVisible (eqSlotMic2Btn);
+    addAndMakeVisible (eqSlotMic3Btn);
+    addAndMakeVisible (eqSlotMic4Btn);
+
+    eqSlotInfoLbl.setJustificationType (juce::Justification::centredRight);
+    eqSlotInfoLbl.setFont (juce::Font (juce::FontOptions (8.7f).withStyle ("Bold")));
+    addAndMakeVisible (eqSlotInfoLbl);
+
+    eqOnBtn.onClick = [this]
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("On", eqOnBtn.getToggleState() ? 1.0f : 0.0f);
+    };
+    eqTypeBox.onChange = [this]
+    {
+        const int mIdx = std::clamp (eqTypeBox.getSelectedItemIndex(), 0, 3);
+        updateEqFreqLabelsForModel (mIdx);
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("Type", static_cast<float> (mIdx));
+    };
+
+    eqHpfKnob.onUserValueChanged = [this] (float hz)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("Hpf", hz);
+    };
+    eqLowDualKnob.onUserGainChanged = [this] (float db)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("Low", db);
+    };
+    eqLowDualKnob.onUserFreqChanged = [this] (int idx)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("LowFreq", static_cast<float> (idx));
+    };
+    eqMidDualKnob.onUserGainChanged = [this] (float db)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("Mid", db);
+    };
+    eqMidDualKnob.onUserFreqChanged = [this] (int idx)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("MidFreq", static_cast<float> (idx));
+    };
+    eqHighDualKnob.onUserGainChanged = [this] (float db)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("High", db);
+    };
+    eqHighDualKnob.onUserFreqChanged = [this] (int idx)
+    {
+        if (! isSwitchingEqSlot && ! isApplyingPreset)
+            mirrorEqParamIfLinked ("HighFreq", static_cast<float> (idx));
+    };
 
     addAndMakeVisible (eqHpfKnob);
     addAndMakeVisible (eqLowDualKnob);
@@ -3210,7 +3380,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     updateFanButtonUI  (initFanSpd);
     updateFanTargetUI  (initFanTgt, initFanSpd);
     updateFanReverseUI (initFanRev, initFanSpd);
-    updateEqFreqLabelsForModel (pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0);
+    setActiveEqSlot (0);
     updateMonitorBoxForSource  (pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     startTimerHz (12);
@@ -3266,9 +3436,15 @@ void BenBocazStudioProEditor::timerCallback()
     if (revInt != lastFanRevState)
         updateFanReverseUI (revInt != 0, fanIdx);
 
-    const int eqM = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
+    const auto eqSlotU = static_cast<size_t> (std::clamp (activeEqSlot, 0, 3));
+    const int eqM = pEqSlotType[eqSlotU] != nullptr ? static_cast<int> (pEqSlotType[eqSlotU]->load (std::memory_order_relaxed)) : 0;
     if (eqM != lastEqModelIdx)
         updateEqFreqLabelsForModel (eqM);
+
+    eqSlotMainBtn.setModuleActive (pEqSlotOn[0] != nullptr && pEqSlotOn[0]->load (std::memory_order_relaxed) >= 0.5f);
+    eqSlotMic2Btn.setModuleActive (pEqSlotOn[1] != nullptr && pEqSlotOn[1]->load (std::memory_order_relaxed) >= 0.5f);
+    eqSlotMic3Btn.setModuleActive (pEqSlotOn[2] != nullptr && pEqSlotOn[2]->load (std::memory_order_relaxed) >= 0.5f);
+    eqSlotMic4Btn.setModuleActive (pEqSlotOn[3] != nullptr && pEqSlotOn[3]->load (std::memory_order_relaxed) >= 0.5f);
 
     const int srcNow = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     if (srcNow != lastSourceForMonIdx)
@@ -3338,6 +3514,81 @@ void BenBocazStudioProEditor::updateEqFreqLabelsForModel (int eqModelIdx)
             eqMidDualKnob.setFreqLabels  ({ "350", "800", "1.8k", "3.5k", "6k" });
             eqHighDualKnob.setFreqLabels ({ "6k", "9k", "12k", "15k", "18k" });
             break;
+    }
+}
+
+void BenBocazStudioProEditor::setActiveEqSlot (int slotIdx)
+{
+    activeEqSlot = std::clamp (slotIdx, 0, 3);
+    const juce::ScopedValueSetter<bool> switchGuard (isSwitchingEqSlot, true);
+
+    auto& v = audioProcessor.apvts;
+    const juce::String pfx = (activeEqSlot == 0) ? "eq" : ("eqMic" + juce::String (activeEqSlot + 1));
+
+    eqOnAtt.reset();
+    eqTypeAtt.reset();
+    eqOnAtt   = std::make_unique<ButtonAtt> (v, pfx + "On",   eqOnBtn);
+    eqTypeAtt = std::make_unique<ComboAtt>  (v, pfx + "Type", eqTypeBox);
+
+    eqHpfKnob.rebindParameter      (v, pfx + "Hpf");
+    eqLowDualKnob.rebindParameters (v, pfx + "Low",  pfx + "LowFreq");
+    eqMidDualKnob.rebindParameters (v, pfx + "Mid",  pfx + "MidFreq");
+    eqHighDualKnob.rebindParameters(v, pfx + "High", pfx + "HighFreq");
+
+    const auto u = static_cast<size_t> (activeEqSlot);
+    const int eqM = pEqSlotType[u] != nullptr ? static_cast<int> (pEqSlotType[u]->load (std::memory_order_relaxed)) : 0;
+    lastEqModelIdx = -1;
+    updateEqFreqLabelsForModel (eqM);
+    updateEqSlotHeaderUI();
+}
+
+void BenBocazStudioProEditor::updateEqSlotHeaderUI()
+{
+    const bool linked34 = link34Btn.getToggleState() && (activeEqSlot == 2 || activeEqSlot == 3);
+    eqSlotMainBtn.setSelected (activeEqSlot == 0);
+    eqSlotMic2Btn.setSelected (activeEqSlot == 1);
+    eqSlotMic3Btn.setSelected (activeEqSlot == 2 || linked34);
+    eqSlotMic4Btn.setSelected (activeEqSlot == 3 || linked34);
+
+    if (activeEqSlot == 0)
+    {
+        eqSlotInfoLbl.setText ("MAIN CONSOLE  |  2x HQ", juce::dontSendNotification);
+        eqSlotInfoLbl.setColour (juce::Label::textColourId, juce::Colour (0xfff2c97d));
+    }
+    else if (activeEqSlot == 1)
+    {
+        eqSlotInfoLbl.setText ("MIC 2: ROOM PAIR  |  1x EQ", juce::dontSendNotification);
+        eqSlotInfoLbl.setColour (juce::Label::textColourId, juce::Colour (0xffe5a94c));
+    }
+    else if (linked34)
+    {
+        eqSlotInfoLbl.setText ("MIC 3+4 FAR MICS  |  LINKED 1x", juce::dontSendNotification);
+        eqSlotInfoLbl.setColour (juce::Label::textColourId, juce::Colour (0xff8ce08e));
+    }
+    else if (activeEqSlot == 2)
+    {
+        eqSlotInfoLbl.setText ("MIC 3: FAR L  |  1x EQ", juce::dontSendNotification);
+        eqSlotInfoLbl.setColour (juce::Label::textColourId, juce::Colour (0xff8ce08e));
+    }
+    else
+    {
+        eqSlotInfoLbl.setText ("MIC 4: FAR R  |  1x EQ", juce::dontSendNotification);
+        eqSlotInfoLbl.setColour (juce::Label::textColourId, juce::Colour (0xfff2e4c8));
+    }
+}
+
+void BenBocazStudioProEditor::mirrorEqParamIfLinked (const juce::String& paramSuffix, float plainVal)
+{
+    if (! link34Btn.getToggleState() || (activeEqSlot != 2 && activeEqSlot != 3))
+        return;
+
+    const int partnerMic = (activeEqSlot == 2) ? 4 : 3;
+    const juce::String dstId = "eqMic" + juce::String (partnerMic) + paramSuffix;
+    if (auto* pDst = audioProcessor.apvts.getParameter (dstId))
+    {
+        pDst->beginChangeGesture();
+        pDst->setValueNotifyingHost (pDst->convertTo0to1 (plainVal));
+        pDst->endChangeGesture();
     }
 }
 
@@ -3469,6 +3720,16 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("eqLowFreq", 2.0f);  setParam ("eqLow", 0.0f);
     setParam ("eqMidFreq", 2.0f);  setParam ("eqMid", 0.0f);
     setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 0.0f);
+    for (int m = 2; m <= 4; ++m)
+    {
+        const juce::String pfx = "eqMic" + juce::String (m);
+        setParam (pfx + "On", 0.0f);
+        setParam (pfx + "Type", 0.0f);
+        setParam (pfx + "Hpf", 20.0f);
+        setParam (pfx + "LowFreq", 2.0f);  setParam (pfx + "Low", 0.0f);
+        setParam (pfx + "MidFreq", 2.0f);  setParam (pfx + "Mid", 0.0f);
+        setParam (pfx + "HighFreq", 2.0f); setParam (pfx + "High", 0.0f);
+    }
     setParam ("compOn", 1.0f);
     setParam ("compType", 1.0f);
     setParam ("compThresh", -16.0f);
@@ -3888,7 +4149,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     updateFanButtonUI  (finalFan);
     updateFanTargetUI  (finalTgt, finalFan);
     updateFanReverseUI (finalRev, finalFan);
-    const int finalEq = pEqType != nullptr ? static_cast<int> (pEqType->load (std::memory_order_relaxed)) : 0;
+    const auto eqSlotU = static_cast<size_t> (std::clamp (activeEqSlot, 0, 3));
+    const int finalEq = pEqSlotType[eqSlotU] != nullptr ? static_cast<int> (pEqSlotType[eqSlotU]->load (std::memory_order_relaxed)) : 0;
+    lastEqModelIdx = -1;
     updateEqFreqLabelsForModel (finalEq);
     updateMonitorBoxForSource (finalSrc);
 }
@@ -3996,6 +4259,7 @@ void BenBocazStudioProEditor::resized()
         &eqTubeLbl, &eqTubeBox, &inGainLbl, &inGainSlider, &driveLbl, &driveSlider,
         &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn, &irNameLbl,
         &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
+        &eqSlotMainBtn, &eqSlotMic2Btn, &eqSlotMic3Btn, &eqSlotMic4Btn, &eqSlotInfoLbl,
         &eqOnBtn, &eqTypeLbl, &eqTypeBox,
         &eqHpfKnob, &eqLowDualKnob, &eqMidDualKnob, &eqHighDualKnob,
         &compOnBtn, &compLbl, &compBox, &compScLinkBtn, &compScFiltBtn,
@@ -4069,9 +4333,14 @@ void BenBocazStudioProEditor::resized()
     chPreLbl.setBounds   (990,  384, 96, 13); chPreSlider.setBounds   (998,  399, 80, 88);
     chWidthLbl.setBounds (1110, 384, 96, 13); chWidthSlider.setBounds (1118, 399, 80, 88);
 
-    // ANALOG CONSOLE EQ (Hardware HPF + 3 Perillas Concentricas Dobles estilo Neve 1073 — 0 Menus!)
+    // ANALOG CONSOLE EQ (Selector por Mic [MAIN|2|3|4] + Hardware HPF + 3 Perillas Concentricas de 5 frecuencias)
+    eqSlotMainBtn.setBounds  (178, 573, 54,  20);
+    eqSlotMic2Btn.setBounds  (236, 573, 60,  20);
+    eqSlotMic3Btn.setBounds  (300, 573, 62,  20);
+    eqSlotMic4Btn.setBounds  (366, 573, 62,  20);
     eqOnBtn.setBounds        (516, 573, 72,  21);
     eqTypeLbl.setBounds      (38,  596, 80,  12); eqTypeBox.setBounds (124, 594, 210, 21);
+    eqSlotInfoLbl.setBounds  (342, 595, 246, 20);
     eqHpfKnob.setBounds      (36,  620, 134, 148);
     eqLowDualKnob.setBounds  (174, 620, 134, 148);
     eqMidDualKnob.setBounds  (312, 620, 134, 148);

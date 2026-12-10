@@ -41,14 +41,12 @@ struct SharedStudioAssets
     std::array<juce::Image, 2> farMicImgs;
 
 private:
-    const juce::Image& getOrLoadRoomRaw (int visualSlot);
+    juce::Image loadRoomRawTemp (int visualSlot) const;
     static juce::Image loadBinaryResourceImage (int resIdx);
 
     std::array<int, 4> roomResIdx { -1, -1, -1, -1 }; // 0: Shangri-La, 1: Canyon, 2: Volcano Closed, 3: Volcano Open
     std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
     int frfrGuitarResIdx = -1, frfrBassResIdx = -1, lineDirectResIdx = -1;
-
-    std::array<juce::Image, 4> roomRawCache;
     std::array<juce::Image, 7> sourceImgs;
     juce::Image frfrGuitarImg, frfrBassImg, lineDirectImg;
     std::map<std::pair<int, int>, juce::Image> knobCapCache;
@@ -111,10 +109,35 @@ public:
 //==============================================================================
 // AnalogHpfKnob (Perilla hardware HPF con serigrafia de frecuencias y peso tactil)
 //==============================================================================
+//==============================================================================
+// StudioEqSlotButton (Tecla vintage de canal EQ con micro-LED propio por mic)
+//==============================================================================
+class StudioEqSlotButton : public juce::Button
+{
+public:
+    StudioEqSlotButton (const juce::String& name, juce::Colour accentCol)
+        : juce::Button (name), accent (accentCol)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void setSelected (bool sel)     { if (selected != sel)     { selected = sel; repaint(); } }
+    void setModuleActive (bool act) { if (moduleActive != act) { moduleActive = act; repaint(); } }
+
+    void paintButton (juce::Graphics& g, bool isMouseOverButton, bool) override;
+
+private:
+    juce::Colour accent;
+    bool selected = false;
+    bool moduleActive = false;
+};
+
 class AnalogHpfKnob : public juce::Component
 {
 public:
     explicit AnalogHpfKnob (juce::AudioProcessorValueTreeState& apvtsRef);
+    void rebindParameter (juce::AudioProcessorValueTreeState& apvtsRef, const juce::String& paramId);
+    std::function<void (float)> onUserValueChanged;
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -153,6 +176,11 @@ public:
                           const juce::StringArray& freqLabelsList);
 
     void setFreqLabels (const juce::StringArray& newLabels);
+    void rebindParameters (juce::AudioProcessorValueTreeState& apvtsRef,
+                           const juce::String& gainParamId,
+                           const juce::String& freqParamId);
+    std::function<void (float)> onUserGainChanged;
+    std::function<void (int)>   onUserFreqChanged;
 
     void paint (juce::Graphics& g) override;
     void mouseMove (const juce::MouseEvent& e) override;
@@ -321,9 +349,9 @@ public:
     ~Studio4MicStagePad() override;
 
     void setSnapToCenter (bool snap) { snapToCenter = snap; }
-    void setLinkAirDecca (bool link) { linkAirDecca = link; repaint(); }
+    void setLinkAirDecca (bool link) { linkAirDecca = link; stageStaticDirty = true; repaint(); }
     bool isAirDeccaLinked() const { return linkAirDecca; }
-    void setShowTipsOverlay (bool show) { showTipsOverlay = show; repaint(); }
+    void setShowTipsOverlay (bool show) { showTipsOverlay = show; stageStaticDirty = true; repaint(); }
     void setSelectedStand (int idx);
     int getSelectedStand() const { return selectedStand; }
     void centerStand (int idx);
@@ -384,6 +412,7 @@ private:
     void updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area);
     void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
+    void rebuildStageStaticCache (int w, int h);
 
     BenBocazStudioProProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
@@ -414,6 +443,11 @@ private:
     int selectedStand = 0;
     int hoveredStand = -1;
     juce::Point<float> dragOffset { 0.0f, 0.0f };
+
+    // Capa estatica pre-horneada 2x: cuando el ventilador gira a 20 Hz, solo hace 1 blit recortado (~90% menos GPU!)
+    juce::Image stageStaticCache;
+    int stageStaticW = 0, stageStaticH = 0;
+    bool stageStaticDirty = true;
 };
 
 class BenBocazStudioProEditor : public juce::AudioProcessorEditor,
@@ -437,6 +471,9 @@ private:
     void updateFanTargetUI (int fanTargetIdx, int fanSpeedIdx);
     void updateFanReverseUI (bool reversed, int fanSpeedIdx);
     void updateEqFreqLabelsForModel (int eqModelIdx);
+    void setActiveEqSlot (int slotIdx);
+    void updateEqSlotHeaderUI();
+    void mirrorEqParamIfLinked (const juce::String& paramSuffix, float plainVal);
     void updateMonitorBoxForSource (int sourceIdx);
     void updateModeVisuals (int modeIdx);
     void endLinkedFarGesture();
@@ -457,10 +494,13 @@ private:
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
-    std::atomic<float>* pEqType = nullptr;
+    std::array<std::atomic<float>*, 4> pEqSlotOn {};
+    std::array<std::atomic<float>*, 4> pEqSlotType {};
 
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool stageExpanded = false;
+    int activeEqSlot = 0;  // 0: MAIN, 1: MIC 2 (PAIR), 2: MIC 3 (FAR L), 3: MIC 4 (FAR R)
+    bool isSwitchingEqSlot = false;
     bool syncingFarGains = false;
     bool isApplyingPreset = false;
     bool sourcePopupWasActive = false;
@@ -511,6 +551,13 @@ private:
     juce::ComboBox eqTypeBox, compBox, parRouteBox;
     juce::Label modeLbl, chainLbl, vocalSrcLbl, vocalTgtLbl, sourceLbl, monitorLbl, roomLbl, wallsLbl, eqTubeLbl, chamberLbl;
     juce::Label eqTypeLbl, compLbl, parRouteLbl;
+
+    // Selector de canal EQ por microfono (MAIN | 2:PAIR | 3:FAR L | 4:FAR R) con micro-LED independiente
+    StudioEqSlotButton eqSlotMainBtn { "MAIN",    juce::Colour (0xffe5a94c) };
+    StudioEqSlotButton eqSlotMic2Btn { "2:PAIR",  juce::Colour (0xffd9a04a) };
+    StudioEqSlotButton eqSlotMic3Btn { "3:FAR L", juce::Colour (0xff8ce08e) };
+    StudioEqSlotButton eqSlotMic4Btn { "4:FAR R", juce::Colour (0xfff2e4c8) };
+    juce::Label        eqSlotInfoLbl;
 
     // Hardware Analog EQ Controls (HPF + 3 Perillas Concentricas Dobles Neve 1073 — 0 Menus!)
     AnalogHpfKnob eqHpfKnob;

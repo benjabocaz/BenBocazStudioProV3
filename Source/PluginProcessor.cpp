@@ -420,7 +420,9 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.pairSpread        = loadParam (pPairSpread);
     cfg.roomAttack        = loadParam (pRoomAttack);
     cfg.roomAirTail       = loadParam (pRoomAirTail);
-    cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
+    cfg.fanSpeed          = hostPlayingAtomic.load (std::memory_order_relaxed)
+                              ? static_cast<int> (loadParam (pFanSpeed))
+                              : 0;
     cfg.fanTarget         = static_cast<int> (loadParam (pFanTarget));
     cfg.fanReverse        = loadParam (pFanReverse) >= 0.5f;
     cfg.fanDepth          = loadParam (pFanDepth);
@@ -479,6 +481,12 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0) return;
+
+    bool hostPlaying = true; // Respaldo solo si el host no provee transporte
+    if (auto* ph = getPlayHead())
+        if (const auto pos = ph->getPosition())
+            hostPlaying = pos->getIsPlaying();
+    hostPlayingAtomic.store (hostPlaying, std::memory_order_relaxed);
 
     const bool hqMode = loadParam (pHqMode) >= 0.5f;
     if (hqMode != lastHqMode)
@@ -704,6 +712,7 @@ void BenBocazStudioProProcessor::setStateInformation (const void* data, int size
 
         silentSamplesCount = 0;
         isSleeping = false;
+        stateRevision.fetch_add (1, std::memory_order_relaxed);
         updateFiltersAndChain (true);
     }
 }

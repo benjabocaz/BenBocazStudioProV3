@@ -327,7 +327,6 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
-    std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pRoomOn = nullptr;
 
     float bladeAngle = 0.45f;
@@ -501,6 +500,7 @@ private:
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
     void rebuildPresetMenu (const juce::String& selectPathOrEmpty = {}, int selectFactoryIdx = -1);
+    void syncPresetBoxSelectionOnly (const juce::String& selectPathOrEmpty, int selectFactoryIdx);
     void selectPresetByMenuId (int menuId);
     void stepPreset (int delta);
     void showPresetPackMenu();
@@ -541,6 +541,7 @@ private:
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
+    std::atomic<float>* pChamberType = nullptr;
     std::array<std::atomic<float>*, 4> pEqSlotOn {};
     std::array<std::atomic<float>*, 4> pEqSlotType {};
 

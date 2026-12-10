@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <utility>
+#include <vector>
 
 enum class StudioKnobStyle : int
 {
@@ -219,6 +220,26 @@ private:
 };
 
 //==============================================================================
+// MiniIconButton (Botones vectoriales nitidos para <, >, Undo y Redo en barra)
+//==============================================================================
+class MiniIconButton : public juce::Button
+{
+public:
+    enum class IconType { Prev, Next, Undo, Redo };
+
+    MiniIconButton (const juce::String& name, IconType type)
+        : juce::Button (name), iconType (type)
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void paintButton (juce::Graphics& g, bool isOver, bool isDown) override;
+
+private:
+    IconType iconType;
+};
+
+//==============================================================================
 // FanDirButton (Mini boton hardware de sentido de giro CW / CCW en flecha vector)
 //==============================================================================
 class FanDirButton : public juce::Button
@@ -306,6 +327,7 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
+    std::atomic<float>* pChamberType = nullptr;
     std::atomic<float>* pRoomOn = nullptr;
 
     float bladeAngle = 0.45f;
@@ -443,6 +465,8 @@ private:
     int selectedStand = 0;
     int hoveredStand = -1;
     juce::Point<float> dragOffset { 0.0f, 0.0f };
+    juce::Point<float> dragStartBase { 0.0f, 0.0f };
+    int dragAxisLock = 0; // 0: libre, 1: eje X, 2: eje Y (Shift + arrastre)
 
     // Capa estatica pre-horneada 2x: cuando el ventilador gira a 20 Hz, solo hace 1 blit recortado (~90% menos GPU!)
     juce::Image stageStaticCache;
@@ -476,6 +500,15 @@ private:
     void layoutControls();
     void openIRFileChooser();
     void applyFactoryPreset (int idx);
+    void rebuildPresetMenu (const juce::String& selectPathOrEmpty = {}, int selectFactoryIdx = -1);
+    void selectPresetByMenuId (int menuId);
+    void stepPreset (int delta);
+    void showPresetPackMenu();
+    void openSavePresetDialog();
+    void openImportPackDialog();
+    void updateAbButtonsUI();
+    void updateUndoRedoButtonsUI();
+    void updateChamberDecayFormatting (int chamberIdx);
     void updateSoloButtonsUI();
     void syncUiPrefsFromState();
     void updateSelectedStandButtonsUI (int selIdx);
@@ -527,12 +560,38 @@ private:
     int lastFanRevState = -1;
     int lastEqModelIdx = -1;
     int lastSourceForMonIdx = -1;
+    int lastChamberTypeIdx = -1;
+    bool lastCanUndo = false;
+    bool lastCanRedo = false;
+    int lastAbSlotUi = -1;
+
+    struct PresetEntry
+    {
+        int menuId = 1;
+        bool isFactory = true;
+        int factoryIdx = 0;
+        juce::String bankName;
+        juce::String displayName;
+        juce::File file;
+    };
+    std::vector<PresetEntry> presetEntries;
+    int activePresetMenuId = 1;
     bool lastHqBtnState = true;
     std::uint32_t lastStateRevision = 0;
     juce::String lastIrName;
 
     juce::Label presetLbl;
+    MiniIconButton prevPresetBtn { "PrevPreset", MiniIconButton::IconType::Prev };
     juce::ComboBox presetBox;
+    MiniIconButton nextPresetBtn { "NextPreset", MiniIconButton::IconType::Next };
+    juce::TextButton presetMenuBtn { "PACK" };
+    juce::TextButton abABtn    { "A" };
+    juce::TextButton abBBtn    { "B" };
+    juce::TextButton abCopyBtn { "A>B" };
+    MiniIconButton undoBtn { "Undo", MiniIconButton::IconType::Undo };
+    MiniIconButton redoBtn { "Redo", MiniIconButton::IconType::Redo };
+    juce::ToggleButton monoCheckBtn { "MONO" };
+    juce::ToggleButton ioLockBtn    { "IN/OUT LOCK" };
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };
     juce::ToggleButton link34Btn     { "LINK 3+4" };
     juce::TextButton centerSelBtn    { "CENTER MIC" };

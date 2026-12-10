@@ -181,6 +181,7 @@ private:
     // Smart Auto-Sleep en silencios (0.0% CPU en pistas en reposo; jamas corta colas de reverb!)
     int  silentSamplesCount = 0;
     bool isSleeping = false;
+    bool wasHostTransportRunning = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BenBocazStudioProProcessor)
 };

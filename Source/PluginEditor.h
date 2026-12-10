@@ -208,6 +208,44 @@ private:
 };
 
 //==============================================================================
+// FanControlPill (Un solo cuadro hardware: [• FAN: SLOW | 50%])
+// - Izquierda: clic cicla OFF -> SLOW -> MED -> FAST -> DRIFT
+// - Derecha (dentro del mismo marco): arrastre vertical/horizontal o rueda
+//   ajusta FAN DEPTH (0..100%); doble clic vuelve a 50%
+//==============================================================================
+class FanControlPill : public juce::Component
+{
+public:
+    explicit FanControlPill (juce::AudioProcessorValueTreeState& apvtsRef);
+
+    void setSpeedIndex (int idx);
+    int  getSpeedIndex() const noexcept { return speedIdx; }
+
+    void paint (juce::Graphics& g) override;
+    void mouseMove (const juce::MouseEvent& e) override;
+    void mouseExit (const juce::MouseEvent& e) override;
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    void mouseDoubleClick (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+
+private:
+    float getSplitX() const noexcept { return static_cast<float> (getWidth()) - 40.0f; }
+
+    juce::AudioProcessorValueTreeState& apvts;
+    std::unique_ptr<juce::ParameterAttachment> depthAtt;
+
+    int   speedIdx = 0;
+    float fanDepth = 0.50f;
+    float dragStartDepth = 0.50f;
+    float dragStartX = 0.0f;
+    float dragStartY = 0.0f;
+    bool  isDraggingDepth = false;
+    int   hoverZone = 0; // 0: none, 1: left speed toggle, 2: right depth slider
+};
+
+//==============================================================================
 // CeilingFanOverlay (Ventilador de Techo en Proyeccion 3D Eliptica Real)
 // - Sincronizado 1:1 con el motor DSP (frena, pausa e invierte en modo DRIFT!)
 // - Clic izq: cicla OFF -> SLOW -> MED -> FAST -> DRIFT | Clic der: invierte giro
@@ -443,7 +481,7 @@ private:
     juce::ToggleButton vocalModBtn   { "VOCAL MIC MOD" };
     FanDirButton       fanRevBtn;
     juce::TextButton   fanTargetBtn  { "ROOM" };
-    juce::ToggleButton fanCycleBtn   { "FAN: OFF" };
+    FanControlPill     fanControlPill;
     juce::ToggleButton roomDeMudBtn  { "DE-MUD" };
     juce::ToggleButton mainStereoBtn { "MAIN STEREO" };
     juce::ToggleButton roomOnBtn     { "ROOM ON" };

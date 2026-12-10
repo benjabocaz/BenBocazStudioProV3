@@ -644,11 +644,14 @@ private:
 };
 
 //==============================================================================
-// CeilingFanStage v2.11.4 (Ventilador de Techo Vintage — DRIFT + Giro Bidireccional)
-// - Crossover Linkwitz-Riley 4to orden (LR4 @ 115 Hz, suma plana 0.00 dB exacta)
-// - 5 Modos: OFF, SLOW, MED, FAST y DRIFT (acelera, frena, pausa e invierte giro!)
-// - Giro CW / CCW seleccionable + micro-fluctuacion organica de motor antiguo (~3.5%)
-// - Telemetria lock-free (visSignedHz + heartbeat) para sincronia 1:1 con aspas 3D
+// CeilingFanStage v2.11.5 (Zero-Phase Air Mode + Full Doppler/Leslie + Fan Depth)
+// - PHASE LOCKED (ROOM / MAIN): 0.0 ms de retardo exacto, 0% cruce L<->R (respeta
+//   el paneo de 3:FAR L y 4:FAR R sin cancelar contra 1:MAIN!), sombra de aire
+//   suave en agudos + modulacion suma-constante (curva mas sutil en MAIN).
+// - FREE DELAY (o bus ALL): Crossover LR4 @ 115 Hz + retardo Doppler real +
+//   sombra profunda de aspas + rotacion estereo tipo Leslie.
+// - Control continuo fanDepth (0..100%) + 5 modos (OFF, SLOW, MED, FAST, DRIFT)
+//   + giro CW/CCW + telemetria lock-free 1:1 hacia el ventilador 3D del techo.
 //==============================================================================
 class CeilingFanStage
 {
@@ -679,16 +682,19 @@ public:
         bqA1 = (-2.0f * cosw) * invA0;
         bqA2 = (1.0f - alpha) * invA0;
 
-        // Sombra de aire de las aspas independiente del sample rate
-        openLpCoeff       = std::exp (-juce::MathConstants<float>::twoPi * 15000.0f / fs);
-        shadowLpSafeCoeff = std::exp (-juce::MathConstants<float>::twoPi * 3000.0f  / fs);
-        shadowLpFreeCoeff = std::exp (-juce::MathConstants<float>::twoPi * 1950.0f  / fs);
+        // Coeficientes de sombra de aire de las aspas calibrados por sample rate
+        openLpCoeff         = std::exp (-juce::MathConstants<float>::twoPi * 18000.0f / fs);
+        shadowRoomSafeCoeff = std::exp (-juce::MathConstants<float>::twoPi * 4800.0f  / fs);
+        shadowMainSafeCoeff = std::exp (-juce::MathConstants<float>::twoPi * 6800.0f  / fs);
+        shadowAllSafeCoeff  = std::exp (-juce::MathConstants<float>::twoPi * 3200.0f  / fs);
+        shadowLpFreeCoeff   = std::exp (-juce::MathConstants<float>::twoPi * 1950.0f  / fs);
 
-        spinUpCoeff   = 1.0f - std::exp (-1.0f / (0.85f * fs));
-        spinDownCoeff = 1.0f - std::exp (-1.0f / (1.35f * fs));
-        powerSmCoeff  = 1.0f - std::exp (-1.0f / (0.16f * fs));
-        depthSmCoeff  = 1.0f - std::exp (-1.0f / (0.08f * fs));
-        baseDelay     = 0.0032f * fs;
+        spinUpCoeff     = 1.0f - std::exp (-1.0f / (0.85f * fs));
+        spinDownCoeff   = 1.0f - std::exp (-1.0f / (1.35f * fs));
+        powerSmCoeff    = 1.0f - std::exp (-1.0f / (0.16f * fs));
+        depthSmCoeff    = 1.0f - std::exp (-1.0f / (0.06f * fs));
+        modeMixSmCoeff  = 1.0f - std::exp (-1.0f / (0.045f * fs));
+        baseDelay       = 0.0032f * fs;
         reset();
     }
 
@@ -701,6 +707,8 @@ public:
         motorPower = 0.0f;
         smDepthSamps = 0.0f;
         smAmDepth = 0.0f;
+        smUserDepth = 0.50f;
+        smDopplerMix = 0.0f;
         wanderState = 0.0f;
         wanderTarget = 0.0f;
         wanderCountdown = 1;
@@ -714,26 +722,28 @@ public:
         hp1z1.fill (0.0f); hp1z2.fill (0.0f);
         hp2z1.fill (0.0f); hp2z2.fill (0.0f);
         hfStateL = hfStateR = 0.0f;
+        airHfL = airHfR = 0.0f;
         visSignedHz.store (0.0f, std::memory_order_relaxed);
     }
 
-    float getVisualSignedHz() const noexcept        { return visSignedHz.load (std::memory_order_relaxed); }
+    float getVisualSignedHz() const noexcept          { return visSignedHz.load (std::memory_order_relaxed); }
     std::uint32_t getVisualHeartbeat() const noexcept { return visHeartbeat.load (std::memory_order_relaxed); }
 
     inline void processStereoBlock (float* L, float* R, int numSamples,
-                                    int speedIdx, bool phaseSafe, bool reverseDir) noexcept
+                                    int speedIdx, bool phaseSafe, bool reverseDir,
+                                    float fanDepth, int targetMode) noexcept
     {
-        processInternal (L, R, nullptr, nullptr, numSamples, speedIdx, phaseSafe, reverseDir);
+        processInternal (L, R, nullptr, nullptr, numSamples, speedIdx, phaseSafe, reverseDir, fanDepth, targetMode);
     }
 
-    // Modo MAIN: procesa 1:MAIN con Doppler+Swirl y aplica exactamente el mismo retardo base a ambBuf
-    // para que las paredes de la sala jamas lleguen antes que el microfono principal
+    // Modo MAIN: en PHASE LOCKED usa 0.0 ms (0 desfase con ambBuf); en FREE DELAY aplica Doppler + compensacion en ambBuf
     inline void processMainWithAmbComp (float* mainL, float* mainR,
                                         float* ambL, float* ambR, bool hasAmb,
-                                        int numSamples, int speedIdx, bool phaseSafe, bool reverseDir) noexcept
+                                        int numSamples, int speedIdx, bool phaseSafe, bool reverseDir,
+                                        float fanDepth) noexcept
     {
         processInternal (mainL, mainR, hasAmb ? ambL : nullptr, hasAmb ? ambR : nullptr,
-                         numSamples, speedIdx, phaseSafe, reverseDir);
+                         numSamples, speedIdx, phaseSafe, reverseDir, fanDepth, 1);
     }
 
 private:
@@ -747,36 +757,57 @@ private:
 
     inline void processInternal (float* L, float* R,
                                  float* compAmbL, float* compAmbR,
-                                 int numSamples, int speedIdx, bool phaseSafe, bool reverseDir) noexcept
+                                 int numSamples, int speedIdx, bool phaseSafe, bool reverseDir,
+                                 float fanDepth, int targetMode) noexcept
     {
         const int s = std::clamp (speedIdx, 0, 4);
         if (s == 0 && motorPower < 0.0005f && std::abs (curHz) < 0.004f && smDepthSamps < 0.01f && smAmDepth < 0.001f)
         {
             curHz = 0.0f;
             motorPower = 0.0f;
+            smDopplerMix = 0.0f;
             visSignedHz.store (0.0f, std::memory_order_relaxed);
             visHeartbeat.fetch_add (1, std::memory_order_relaxed);
             return;
         }
 
-        static constexpr std::array<float, 5> targetHzTbl { 0.0f, 0.65f, 1.90f, 4.75f, 1.40f };
-        static constexpr std::array<float, 5> safeMsTbl   { 0.0f, 0.55f, 0.85f, 1.05f, 0.90f };
-        static constexpr std::array<float, 5> freeMsTbl   { 0.0f, 1.25f, 1.85f, 2.45f, 1.95f };
-        static constexpr std::array<float, 5> safeAmTbl   { 0.0f, 0.24f, 0.32f, 0.40f, 0.34f };
-        static constexpr std::array<float, 5> freeAmTbl   { 0.0f, 0.34f, 0.42f, 0.50f, 0.44f };
-
         const float fs = static_cast<float> (sr);
         const float invFsTwoPi = juce::MathConstants<float>::twoPi / fs;
-        const float dirSign   = reverseDir ? -1.0f : 1.0f;
-        const float tgtPower  = (s > 0) ? 1.0f : 0.0f;
-        const float tgtDepthS = (phaseSafe ? safeMsTbl[static_cast<size_t> (s)] : freeMsTbl[static_cast<size_t> (s)]) * 0.001f * fs;
-        const float tgtAm     = phaseSafe ? safeAmTbl[static_cast<size_t> (s)] : freeAmTbl[static_cast<size_t> (s)];
-        const float shadowC   = phaseSafe ? shadowLpSafeCoeff : shadowLpFreeCoeff;
-        const float openC     = openLpCoeff;
-        const float crossMax  = phaseSafe ? 0.16f : 0.24f;
-        const bool  doAmbComp = (compAmbL != nullptr && compAmbR != nullptr);
+        const float dirSign    = reverseDir ? -1.0f : 1.0f;
+        const float tgtPower   = (s > 0) ? 1.0f : 0.0f;
+        const float tgtUserD   = std::clamp (fanDepth, 0.0f, 1.0f);
+        const bool  isMainTgt  = (targetMode == 1);
+        const bool  isAllTgt   = (targetMode == 2);
 
-        // Maquina de estados organica de DRIFT (gira suave -> frena a pausa breve -> invierte giro -> acelera -> repite!)
+        // PHASE LOCKED en ROOM/MAIN -> Zero-Phase Air Mode (0 ms retardo, 0% cruce L<->R, cero comb-filter!)
+        // FREE DELAY (o bus ALL ya sumado) -> Motor Doppler/Leslie fisico con LR4 @ 115 Hz
+        const bool  wantDoppler   = (! phaseSafe) || isAllTgt;
+        const float tgtDopplerMix = wantDoppler ? 1.0f : 0.0f;
+        const bool  doAmbComp     = (compAmbL != nullptr && compAmbR != nullptr);
+
+        static constexpr std::array<float, 5> targetHzTbl   { 0.0f, 0.65f, 1.90f, 4.75f, 1.40f };
+        // Curvas calibradas para 100% Depth (a 50% por defecto suenan sutiles y organicas!)
+        static constexpr std::array<float, 5> safeRoomAmTbl { 0.0f, 0.22f, 0.28f, 0.34f, 0.28f };
+        static constexpr std::array<float, 5> safeMainAmTbl { 0.0f, 0.14f, 0.18f, 0.22f, 0.18f };
+        static constexpr std::array<float, 5> safeAllMsTbl  { 0.0f, 0.48f, 0.76f, 0.94f, 0.80f };
+        static constexpr std::array<float, 5> safeAllAmTbl  { 0.0f, 0.22f, 0.30f, 0.36f, 0.30f };
+        static constexpr std::array<float, 5> freeMsTbl     { 0.0f, 1.25f, 1.85f, 2.45f, 1.95f };
+        static constexpr std::array<float, 5> freeAmTbl     { 0.0f, 0.34f, 0.42f, 0.50f, 0.44f };
+
+        const auto su = static_cast<size_t> (s);
+        const float mainFreeScale = isMainTgt ? 0.68f : 1.0f;
+
+        const float tgtAirAm     = (isMainTgt ? safeMainAmTbl[su] : safeRoomAmTbl[su]) * tgtUserD;
+        const float airShadowC   = isMainTgt ? shadowMainSafeCoeff : shadowRoomSafeCoeff;
+
+        const float tgtDoppMs    = (phaseSafe ? safeAllMsTbl[su] : (freeMsTbl[su] * mainFreeScale)) * tgtUserD;
+        const float tgtDepthS    = tgtDoppMs * 0.001f * fs;
+        const float tgtDoppAm    = (phaseSafe ? safeAllAmTbl[su] : (freeAmTbl[su] * mainFreeScale)) * tgtUserD;
+        const float doppShadowC  = phaseSafe ? shadowAllSafeCoeff : shadowLpFreeCoeff;
+        const float doppCrossMax = (phaseSafe ? 0.14f : (targetMode == 0 ? 0.14f : 0.24f * mainFreeScale));
+        const float openC        = openLpCoeff;
+
+        // Maquina de estados organica de DRIFT (gira suave -> frena a pausa breve -> invierte giro -> acelera)
         if (s == 4)
         {
             driftSamplesLeft -= numSamples;
@@ -787,26 +818,22 @@ private:
                 driftStage = (driftStage + 1) % 4;
                 if (driftStage == 0)
                 {
-                    // Brisa suave inicial
                     driftTargetHz    = driftSign * (0.65f + r1 * 0.65f);
                     driftSamplesLeft = static_cast<int> ((2.4f + r2 * 2.2f) * fs);
                 }
                 else if (driftStage == 1)
                 {
-                    // Frena suavemente hasta una pausa natural antes de invertir
                     driftTargetHz    = 0.0f;
                     driftSamplesLeft = static_cast<int> ((1.2f + r2 * 1.1f) * fs);
                 }
                 else if (driftStage == 2)
                 {
-                    // Invierte sentido de giro y toma impulso
                     driftSign        = -driftSign;
                     driftTargetHz    = driftSign * (1.15f + r1 * 1.55f);
                     driftSamplesLeft = static_cast<int> ((2.6f + r2 * 2.4f) * fs);
                 }
                 else
                 {
-                    // Baja a giro lento contemplativo (o segunda pausa corta)
                     driftTargetHz    = (r1 < 0.45f) ? 0.0f : (driftSign * (0.45f + r1 * 0.45f));
                     driftSamplesLeft = static_cast<int> ((1.4f + r2 * 1.6f) * fs);
                 }
@@ -827,8 +854,62 @@ private:
 
         const float baseTgtHz = (s == 4)
             ? (driftTargetHz * dirSign)
-            : (dirSign * targetHzTbl[static_cast<size_t> (s)] * (1.0f + 0.035f * wanderState));
+            : (dirSign * targetHzTbl[su] * (1.0f + 0.035f * wanderState));
 
+        const float lUpC   = spinUpCoeff, lDnC = spinDownCoeff, lPwrC = powerSmCoeff;
+        const float lDSm   = depthSmCoeff, lMixC = modeMixSmCoeff;
+        constexpr float twoPi  = juce::MathConstants<float>::twoPi;
+        constexpr float halfPi = juce::MathConstants<float>::halfPi;
+
+        float lPh = phase, lHz = curHz, lPwr = motorPower, lUsrD = smUserDepth, lDMix = smDopplerMix;
+        float lDep = smDepthSamps, lAm = smAmDepth;
+        float lAirHfL = airHfL, lAirHfR = airHfR;
+
+        // Camino ultra-limpio Zero-Phase Air (0 ms retardo, 0 LR4, 0% cruce L<->R) cuando PHASE LOCKED en ROOM/MAIN
+        if (! wantDoppler && lDMix < 0.0005f)
+        {
+            lDMix = 0.0f;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const bool accelerating = (std::abs (baseTgtHz) > std::abs (lHz)) && ((baseTgtHz * lHz) >= 0.0f);
+                lHz   += (accelerating ? lUpC : lDnC) * (baseTgtHz - lHz);
+                lPwr  += lPwrC * (tgtPower - lPwr);
+                lUsrD += lDSm  * (tgtUserD - lUsrD);
+                lAm   += lDSm  * (tgtAirAm - lAm);
+                lDep  += lDSm  * (0.0f     - lDep);
+
+                lPh += lHz * invFsTwoPi;
+                if (lPh >= twoPi)    lPh -= twoPi;
+                else if (lPh < 0.0f) lPh += twoPi;
+
+                float phQuad = lPh + halfPi;
+                if (phQuad >= twoPi) phQuad -= twoPi;
+                const float swirl = AnalogDspFast::fastSin (phQuad);
+
+                const float speedAct = std::clamp (std::abs (lHz) * 1.45f, 0.0f, 1.0f);
+                const float shBlend  = lPwr * lUsrD * (0.20f + 0.80f * speedAct);
+                const float shL      = (openC + (airShadowC - openC) * (0.5f - 0.5f * swirl)) * shBlend;
+                const float shR      = (openC + (airShadowC - openC) * (0.5f + 0.5f * swirl)) * shBlend;
+
+                const float xL = L[i], xR = R[i];
+                lAirHfL = xL * (1.0f - shL) + lAirHfL * shL;
+                lAirHfR = xR * (1.0f - shR) + lAirHfR * shR;
+
+                // Modulacion de presion suma-constante (L'+R' == L+R en mono, 0% cruce L<->R!)
+                const float effAm = lAm * lPwr * speedAct;
+                L[i] = lAirHfL * (1.0f + effAm * swirl);
+                R[i] = lAirHfR * (1.0f - effAm * swirl);
+            }
+
+            phase = lPh; curHz = lHz; motorPower = lPwr; smUserDepth = lUsrD; smDopplerMix = lDMix;
+            smDepthSamps = lDep; smAmDepth = lAm;
+            airHfL = lAirHfL; airHfR = lAirHfR;
+            visSignedHz.store (lHz, std::memory_order_relaxed);
+            visHeartbeat.fetch_add (1, std::memory_order_relaxed);
+            return;
+        }
+
+        // Camino Completo Doppler/Leslie (FREE DELAY o bus ALL) con crossfade sin clics desde Zero-Phase Air
         float* bufLoL   = storage.data();
         float* bufLoR   = bufLoL   + bufSize;
         float* bufHiL   = bufLoR   + bufSize;
@@ -839,15 +920,11 @@ private:
         const size_t lMask = mask;
         const float lBaseD = baseDelay;
         const float maxD   = static_cast<float> (bufSize - 4);
-        const float lUpC = spinUpCoeff, lDnC = spinDownCoeff, lPwrC = powerSmCoeff, lDSm = depthSmCoeff;
         const float lb0 = lpB0, lb1 = lpB1, lb2 = lpB2;
         const float hb0 = hpB0, hb1 = hpB1, hb2 = hpB2;
         const float la1 = bqA1, la2 = bqA2;
-        constexpr float twoPi  = juce::MathConstants<float>::twoPi;
-        constexpr float halfPi = juce::MathConstants<float>::halfPi;
 
         size_t curWp = wp;
-        float lPh = phase, lHz = curHz, lPwr = motorPower, lDep = smDepthSamps, lAm = smAmDepth;
         float lHfL = hfStateL, lHfR = hfStateR;
         float l1z1L = lp1z1[0], l1z2L = lp1z2[0], l1z1R = lp1z1[1], l1z2R = lp1z2[1];
         float l2z1L = lp2z1[0], l2z2L = lp2z2[0], l2z1R = lp2z1[1], l2z2R = lp2z2[1];
@@ -867,10 +944,12 @@ private:
         for (int i = 0; i < numSamples; ++i)
         {
             const bool accelerating = (std::abs (baseTgtHz) > std::abs (lHz)) && ((baseTgtHz * lHz) >= 0.0f);
-            lHz  += (accelerating ? lUpC : lDnC) * (baseTgtHz - lHz);
-            lPwr += lPwrC * (tgtPower - lPwr);
-            lDep += lDSm  * (tgtDepthS - lDep);
-            lAm  += lDSm  * (tgtAm     - lAm);
+            lHz   += (accelerating ? lUpC : lDnC) * (baseTgtHz - lHz);
+            lPwr  += lPwrC * (tgtPower - lPwr);
+            lUsrD += lDSm  * (tgtUserD - lUsrD);
+            lDMix += lMixC * (tgtDopplerMix - lDMix);
+            lDep  += lDSm  * (tgtDepthS - lDep);
+            lAm   += lDSm  * (tgtDoppAm - lAm);
 
             lPh += lHz * invFsTwoPi;
             if (lPh >= twoPi)    lPh -= twoPi;
@@ -881,7 +960,7 @@ private:
 
             const float xL = L[i], xR = R[i];
 
-            // Crossover LR4 @ 115 Hz (2x Butterworth en cascada -> 0.00 dB plano, sub-bass intocable!)
+            // Crossover LR4 @ 115 Hz (protege subgraves < 115 Hz)
             const float l1L = lb0 * xL + l1z1L; l1z1L = lb1 * xL - la1 * l1L + l1z2L; l1z2L = lb2 * xL - la2 * l1L;
             const float loL = lb0 * l1L + l2z1L; l2z1L = lb1 * l1L - la1 * loL + l2z2L; l2z2L = lb2 * l1L - la2 * loL;
             const float h1L = hb0 * xL + h1z1L; h1z1L = hb1 * xL - la1 * h1L + h1z2L; h1z2L = hb2 * xL - la2 * h1L;
@@ -901,7 +980,7 @@ private:
             if (phQuad >= twoPi) phQuad -= twoPi;
             const float swirl = AnalogDspFast::fastSin (phQuad);
 
-            // Base estable durante pausas de DRIFT (cero tirones de pitch cuando cruza por 0 Hz!)
+            // Base estable durante pausas de DRIFT y al bajar fanDepth (nunca mezcla dry+3.2ms!)
             const float effBase = lBaseD * lPwr;
             const float effDep  = lDep * lPwr;
 
@@ -910,27 +989,44 @@ private:
             const float tapL = rdFrac (bufHiL, curWp, effBase + sL * effDep);
             const float tapR = rdFrac (bufHiR, curWp, effBase + sR * effDep);
 
-            // Sombra de aire de las aspas (se abre suavemente si el ventilador hace una pausa en DRIFT)
-            const float shBlend = lPwr * (0.20f + 0.80f * speedActivity);
-            const float shL = (openC + (shadowC - openC) * (0.5f - 0.5f * swirl)) * shBlend;
-            const float shR = (openC + (shadowC - openC) * (0.5f + 0.5f * swirl)) * shBlend;
+            const float shBlend = lPwr * lUsrD * (0.20f + 0.80f * speedActivity);
+            const float shL = (openC + (doppShadowC - openC) * (0.5f - 0.5f * swirl)) * shBlend;
+            const float shR = (openC + (doppShadowC - openC) * (0.5f + 0.5f * swirl)) * shBlend;
             lHfL = tapL * (1.0f - shL) + lHfL * shL;
             lHfR = tapR * (1.0f - shR) + lHfR * shR;
 
-            // Cruce estereo rotatorio suma-constante (L'+R' == L+R)
-            const float rotAmt = crossMax * lPwr * speedActivity;
+            const float rotAmt = doppCrossMax * lUsrD * lPwr * speedActivity;
             const float kL = rotAmt * (0.5f - 0.5f * swirl);
             const float kR = rotAmt * (0.5f + 0.5f * swirl);
             const float rotL = (1.0f - kL) * lHfL + kR * lHfR;
             const float rotR = (1.0f - kR) * lHfR + kL * lHfL;
 
-            // Pulso de amplitud suma-constante (vuelve al centro exacto 1.000 cuando frena en DRIFT)
             const float effAm = lAm * lPwr * speedActivity;
-            const float wetL = subL + rotL * (1.0f + effAm * swirl);
-            const float wetR = subR + rotR * (1.0f - effAm * swirl);
+            const float doppWetL = subL + rotL * (1.0f + effAm * swirl);
+            const float doppWetR = subR + rotR * (1.0f - effAm * swirl);
 
-            L[i] = xL + xf * (wetL - xL);
-            R[i] = xR + xf * (wetR - xR);
+            const float doppOutL = xL + xf * (doppWetL - xL);
+            const float doppOutR = xR + xf * (doppWetR - xR);
+
+            // Crossfade limpio si se alterna PHASE SAFE en vivo
+            if (lDMix < 0.9995f)
+            {
+                const float shAirL = (openC + (airShadowC - openC) * (0.5f - 0.5f * swirl)) * shBlend;
+                const float shAirR = (openC + (airShadowC - openC) * (0.5f + 0.5f * swirl)) * shBlend;
+                lAirHfL = xL * (1.0f - shAirL) + lAirHfL * shAirL;
+                lAirHfR = xR * (1.0f - shAirR) + lAirHfR * shAirR;
+                const float airOutL = lAirHfL * (1.0f + tgtAirAm * lPwr * speedActivity * swirl);
+                const float airOutR = lAirHfR * (1.0f - tgtAirAm * lPwr * speedActivity * swirl);
+                L[i] = airOutL + lDMix * (doppOutL - airOutL);
+                R[i] = airOutR + lDMix * (doppOutR - airOutR);
+            }
+            else
+            {
+                lAirHfL = xL;
+                lAirHfR = xR;
+                L[i] = doppOutL;
+                R[i] = doppOutR;
+            }
 
             if (doAmbComp)
             {
@@ -939,16 +1035,19 @@ private:
                 bufCompR[curWp] = aR;
                 const float dAmbL = rdFrac (bufCompL, curWp, effBase);
                 const float dAmbR = rdFrac (bufCompR, curWp, effBase);
-                compAmbL[i] = aL + xf * (dAmbL - aL);
-                compAmbR[i] = aR + xf * (dAmbR - aR);
+                const float cMix  = xf * lDMix;
+                compAmbL[i] = aL + cMix * (dAmbL - aL);
+                compAmbR[i] = aR + cMix * (dAmbR - aR);
             }
 
             curWp = (curWp + 1) & lMask;
         }
 
         wp = curWp;
-        phase = lPh; curHz = lHz; motorPower = lPwr; smDepthSamps = lDep; smAmDepth = lAm;
+        phase = lPh; curHz = lHz; motorPower = lPwr; smUserDepth = lUsrD; smDopplerMix = lDMix;
+        smDepthSamps = lDep; smAmDepth = lAm;
         hfStateL = lHfL; hfStateR = lHfR;
+        airHfL = lAirHfL; airHfR = lAirHfR;
         lp1z1[0] = l1z1L; lp1z2[0] = l1z2L; lp1z1[1] = l1z1R; lp1z2[1] = l1z2R;
         lp2z1[0] = l2z1L; lp2z2[0] = l2z2L; lp2z1[1] = l2z1R; lp2z2[1] = l2z2R;
         hp1z1[0] = h1z1L; hp1z2[0] = h1z2L; hp1z1[1] = h1z1R; hp1z2[1] = h1z2R;
@@ -962,9 +1061,10 @@ private:
     size_t bufSize = 1024, mask = 1023, wp = 0;
     float baseDelay = 154.0f;
     float lpB0 = 0.0f, lpB1 = 0.0f, lpB2 = 0.0f, hpB0 = 0.0f, hpB1 = 0.0f, hpB2 = 0.0f, bqA1 = 0.0f, bqA2 = 0.0f;
-    float openLpCoeff = 0.14f, shadowLpSafeCoeff = 0.66f, shadowLpFreeCoeff = 0.77f;
-    float spinUpCoeff = 0.00003f, spinDownCoeff = 0.00002f, powerSmCoeff = 0.00014f, depthSmCoeff = 0.0003f;
+    float openLpCoeff = 0.12f, shadowRoomSafeCoeff = 0.50f, shadowMainSafeCoeff = 0.38f, shadowAllSafeCoeff = 0.63f, shadowLpFreeCoeff = 0.77f;
+    float spinUpCoeff = 0.00003f, spinDownCoeff = 0.00002f, powerSmCoeff = 0.00014f, depthSmCoeff = 0.00038f, modeMixSmCoeff = 0.00050f;
     float phase = 0.85f, curHz = 0.0f, motorPower = 0.0f, smDepthSamps = 0.0f, smAmDepth = 0.0f;
+    float smUserDepth = 0.50f, smDopplerMix = 0.0f;
     float wanderState = 0.0f, wanderTarget = 0.0f;
     int   wanderCountdown = 1;
     int   driftSamplesLeft = 0;
@@ -973,6 +1073,7 @@ private:
     int   driftStage = 0;
     std::uint32_t rngState = 0x7A4B19C3u;
     float hfStateL = 0.0f, hfStateR = 0.0f;
+    float airHfL = 0.0f, airHfR = 0.0f;
     std::array<float, 2> lp1z1 {}, lp1z2 {}, lp2z1 {}, lp2z2 {};
     std::array<float, 2> hp1z1 {}, hp1z2 {}, hp2z1 {}, hp2z2 {};
     std::vector<float> storage;
@@ -1000,6 +1101,7 @@ struct MultiMicRoomConfig
     int fanSpeed = 0;        // 0: OFF, 1: SLOW, 2: MED, 3: FAST, 4: DRIFT
     int fanTarget = 0;       // 0: ROOM (Mics 2-4), 1: MAIN (1:MAIN + comp), 2: ALL (Leslie total)
     bool fanReverse = false; // false: CW, true: CCW
+    float fanDepth = 0.50f;  // 0.0 .. 1.0 (intensidad continua del ventilador)
 
     bool roomParallelCrush = false;
     bool mainParallelCrush = false;
@@ -1651,6 +1753,7 @@ public:
         const float atkMinGain    = 1.0f - 0.88f * roomAtk; // Fade-in desde abajo hasta 1.000 exacto!
         const int   fanSpeedIdx   = std::clamp (cfg.fanSpeed, 0, 4);
         const bool  fanRevDir     = cfg.fanReverse;
+        const float fanDepthAmt   = std::clamp (cfg.fanDepth, 0.0f, 1.0f);
         const int   rawFanTarget  = std::clamp (cfg.fanTarget, 0, 2);
         // En modo Reverb (100% Wet, 1:MAIN silenciado), MAIN cae de respaldo a ROOM para no quedar mudo
         const int   effFanTarget  = (cfg.modeIdx == 0 && rawFanTarget == 1) ? 0 : rawFanTarget;
@@ -2019,7 +2122,7 @@ public:
 
                 // Destino 0 (ROOM): ventilador sobre el aire ambiental de Mics 2-4
                 if (effFanTarget == 0)
-                    ceilingFan.processStereoBlock (ambBufL, ambBufR, chunk, fanSpeedIdx, doPhaseSafe, fanRevDir);
+                    ceilingFan.processStereoBlock (ambBufL, ambBufR, chunk, fanSpeedIdx, doPhaseSafe, fanRevDir, fanDepthAmt, 0);
 
                 roomWetCleaner.processStereoBlock (ambBufL, ambBufR, dryRefBuf, chunk);
 
@@ -2048,7 +2151,7 @@ public:
             // Destino 1 (MAIN): ventilador directo en 1:MAIN + compensacion exacta de retardo en ambBuf
             if (effFanTarget == 1)
                 ceilingFan.processMainWithAmbComp (mainBufL, mainBufR, ambBufL, ambBufR, anyAmbMicActive,
-                                                   chunk, fanSpeedIdx, doPhaseSafe, fanRevDir);
+                                                   chunk, fanSpeedIdx, doPhaseSafe, fanRevDir, fanDepthAmt);
 
             if (anyAmbMicActive)
             {
@@ -2101,7 +2204,7 @@ public:
 
             // Destino 2 (ALL): modo Leslie total sobre la suma coherente de MAIN + Mics 2-4
             if (effFanTarget == 2)
-                ceilingFan.processStereoBlock (left + offset, right + offset, chunk, fanSpeedIdx, doPhaseSafe, fanRevDir);
+                ceilingFan.processStereoBlock (left + offset, right + offset, chunk, fanSpeedIdx, doPhaseSafe, fanRevDir, fanDepthAmt, 2);
         }
     }
 

@@ -2638,12 +2638,12 @@ void Studio4MicStagePad::rebuildStageStaticCache (int w, int h)
             const float drawH  = area.getHeight() * (isBass15 ? 0.24f : 0.20f) * roomScale;
             const float aspect = static_cast<float> (frfrImg.getWidth()) / std::max (1.0f, static_cast<float> (frfrImg.getHeight()));
             const float drawW  = drawH * aspect;
-            auto drawOneFrfr = [&] (float cxPos, float w, float h)
+            auto drawOneFrfr = [&] (float cxPos, float dw, float dh)
             {
                 g.setColour (juce::Colours::black.withAlpha (0.44f * stageAlpha));
-                g.fillEllipse (cxPos - w * 0.48f, srcFloorY - 3.5f, w * 0.96f, 10.5f);
+                g.fillEllipse (cxPos - dw * 0.48f, srcFloorY - 3.5f, dw * 0.96f, 10.5f);
                 g.setOpacity (stageAlpha);
-                g.drawImage (frfrImg, juce::Rectangle<float> (cxPos - w * 0.5f, srcFloorY - h + 5.0f, w, h),
+                g.drawImage (frfrImg, juce::Rectangle<float> (cxPos - dw * 0.5f, srcFloorY - dh + 5.0f, dw, dh),
                              juce::RectanglePlacement::stretchToFit);
                 g.setOpacity (1.0f);
             };
@@ -3547,7 +3547,7 @@ void BenBocazStudioProEditor::syncUiPrefsFromState()
 
     const juce::String savedPresetPath = audioProcessor.apvts.state.getProperty ("currentPresetPath").toString();
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
-    rebuildPresetMenu (savedPresetPath, savedPreset);
+    syncPresetBoxSelectionOnly (savedPresetPath, savedPreset);
     updateAbButtonsUI();
     updateUndoRedoButtonsUI();
 }
@@ -4466,6 +4466,35 @@ void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathO
         }
     }
     if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < factoryNames.size())
+        targetMenuId = selectFactoryIdx + 1;
+
+    activePresetMenuId = targetMenuId;
+    presetBox.setSelectedId (targetMenuId, juce::dontSendNotification);
+}
+
+void BenBocazStudioProEditor::syncPresetBoxSelectionOnly (const juce::String& selectPathOrEmpty, int selectFactoryIdx)
+{
+    if (presetEntries.empty())
+    {
+        rebuildPresetMenu (selectPathOrEmpty, selectFactoryIdx);
+        return;
+    }
+
+    int targetMenuId = 1;
+    bool matched = false;
+    if (selectPathOrEmpty.isNotEmpty())
+    {
+        for (const auto& e : presetEntries)
+        {
+            if (! e.isFactory && e.file.getFullPathName() == selectPathOrEmpty)
+            {
+                targetMenuId = e.menuId;
+                matched = true;
+                break;
+            }
+        }
+    }
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 40)
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;

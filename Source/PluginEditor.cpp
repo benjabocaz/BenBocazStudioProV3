@@ -2944,7 +2944,13 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 {
     setOpaque (true);
     setLookAndFeel (&rusticLAF);
-    setSize (1260, 790);
+    canvasRoot.onPaint = [this] (juce::Graphics& g)
+    {
+        const auto& bgImg = assets->getOrCreateEditorBg (1260, 790, stageExpanded);
+        g.drawImage (bgImg, juce::Rectangle<float> (0.0f, 0.0f, 1260.0f, 790.0f), juce::RectanglePlacement::stretchToFit);
+    };
+    canvasRoot.setBounds (0, 0, 1260, 790);
+    addAndMakeVisible (canvasRoot);
 
     pMode     = audioProcessor.apvts.getRawParameterValue ("mode");
     pSource   = audioProcessor.apvts.getRawParameterValue ("source");
@@ -2961,15 +2967,15 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         pEqSlotType[sIdx] = audioProcessor.apvts.getRawParameterValue (pfx + "Type");
     }
 
-    addAndMakeVisible (vuMeter);
-    addAndMakeVisible (roomPad);
+    canvasRoot.addAndMakeVisible (vuMeter);
+    canvasRoot.addAndMakeVisible (roomPad);
 
     roomPad.onSelectedStandChanged = [this] (int selIdx) { updateSelectedStandButtonsUI (selIdx); };
 
     presetLbl.setText ("PRESETS", juce::dontSendNotification);
     presetLbl.setColour (juce::Label::textColourId, juce::Colour (0xffe5a94c));
     presetLbl.setFont (juce::Font (juce::FontOptions (9.6f).withStyle ("Bold")));
-    addAndMakeVisible (presetLbl);
+    canvasRoot.addAndMakeVisible (presetLbl);
 
     presetBox.addItemList ({
         "01. Vocal - Studio A Lead Pro",
@@ -3021,7 +3027,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         audioProcessor.apvts.state.setProperty ("currentPreset", idx, nullptr);
         applyFactoryPreset (idx);
     };
-    addAndMakeVisible (presetBox);
+    canvasRoot.addAndMakeVisible (presetBox);
 
     const bool savedSnap = static_cast<bool> (audioProcessor.apvts.state.getProperty ("snapCenter", true));
     snapCenterBtn.setToggleState (savedSnap, juce::dontSendNotification);
@@ -3032,7 +3038,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         roomPad.setSnapToCenter (st);
         audioProcessor.apvts.state.setProperty ("snapCenter", st, nullptr);
     };
-    addAndMakeVisible (snapCenterBtn);
+    canvasRoot.addAndMakeVisible (snapCenterBtn);
 
     const bool savedLink = static_cast<bool> (audioProcessor.apvts.state.getProperty ("link34", true));
     link34Btn.setToggleState (savedLink, juce::dontSendNotification);
@@ -3044,27 +3050,27 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         audioProcessor.apvts.state.setProperty ("link34", st, nullptr);
         updateEqSlotHeaderUI();
     };
-    addAndMakeVisible (link34Btn);
+    canvasRoot.addAndMakeVisible (link34Btn);
 
     centerSelBtn.onClick = [this] { roomPad.centerStand (roomPad.getSelectedStand()); };
-    addAndMakeVisible (centerSelBtn);
+    canvasRoot.addAndMakeVisible (centerSelBtn);
 
     hqModeBtn.onClick = [this] { updateHqModeButtonText(); };
-    addAndMakeVisible (hqModeBtn);
+    canvasRoot.addAndMakeVisible (hqModeBtn);
 
     tipsBtn.setClickingTogglesState (true);
     tipsBtn.onClick = [this] { roomPad.setShowTipsOverlay (tipsBtn.getToggleState()); };
-    addAndMakeVisible (tipsBtn);
+    canvasRoot.addAndMakeVisible (tipsBtn);
 
     expandStageBtn.setClickingTogglesState (true);
     expandStageBtn.onClick = [this]
     {
         stageExpanded = expandStageBtn.getToggleState();
         expandStageBtn.setButtonText (stageExpanded ? "SHOW RACKS" : "EXPAND STAGE");
-        resized();
-        repaint();
+        layoutControls();
+        canvasRoot.repaint();
     };
-    addAndMakeVisible (expandStageBtn);
+    canvasRoot.addAndMakeVisible (expandStageBtn);
 
     // Solo Multiple + Solo al unisono cuando LINK 3+4 esta activo
     auto setupSolo = [this] (juce::TextButton& b, int idx)
@@ -3087,16 +3093,16 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
             updateSoloButtonsUI();
             roomPad.repaint();
         };
-        addAndMakeVisible (b);
+        canvasRoot.addAndMakeVisible (b);
     };
     setupSolo (solo1Btn, 0);
     setupSolo (solo2Btn, 1);
     setupSolo (solo3Btn, 2);
     setupSolo (solo4Btn, 3);
 
-    addAndMakeVisible (phaseAlignBtn);
-    addAndMakeVisible (phaseInvBtn);
-    addAndMakeVisible (vocalModBtn);
+    canvasRoot.addAndMakeVisible (phaseAlignBtn);
+    canvasRoot.addAndMakeVisible (phaseInvBtn);
+    canvasRoot.addAndMakeVisible (vocalModBtn);
     fanRevBtn.onClick = [this]
     {
         if (auto* revParam = audioProcessor.apvts.getParameter ("fanReverse"))
@@ -3110,7 +3116,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
             updateFanReverseUI (next, spd);
         }
     };
-    addAndMakeVisible (fanRevBtn);
+    canvasRoot.addAndMakeVisible (fanRevBtn);
 
     fanTargetBtn.setClickingTogglesState (false);
     fanTargetBtn.onClick = [this]
@@ -3126,18 +3132,18 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
             updateFanTargetUI (next, spd);
         }
     };
-    addAndMakeVisible (fanTargetBtn);
+    canvasRoot.addAndMakeVisible (fanTargetBtn);
 
-    addAndMakeVisible (fanControlPill);
-    addAndMakeVisible (roomDeMudBtn);
-    addAndMakeVisible (mainStereoBtn);
-    addAndMakeVisible (roomOnBtn);
-    addAndMakeVisible (chamberOnBtn);
-    addAndMakeVisible (eqOnBtn);
-    addAndMakeVisible (compOnBtn);
-    addAndMakeVisible (compScLinkBtn);
-    addAndMakeVisible (compScFiltBtn);
-    addAndMakeVisible (parCompOnBtn);
+    canvasRoot.addAndMakeVisible (fanControlPill);
+    canvasRoot.addAndMakeVisible (roomDeMudBtn);
+    canvasRoot.addAndMakeVisible (mainStereoBtn);
+    canvasRoot.addAndMakeVisible (roomOnBtn);
+    canvasRoot.addAndMakeVisible (chamberOnBtn);
+    canvasRoot.addAndMakeVisible (eqOnBtn);
+    canvasRoot.addAndMakeVisible (compOnBtn);
+    canvasRoot.addAndMakeVisible (compScLinkBtn);
+    canvasRoot.addAndMakeVisible (compScFiltBtn);
+    canvasRoot.addAndMakeVisible (parCompOnBtn);
 
     vuModeBtn.onClick = [this]
     {
@@ -3145,17 +3151,17 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
         vuMeter.setShowGainReduction (next);
         vuModeBtn.setButtonText (next ? "VU: GR" : "VU: OUT");
     };
-    addAndMakeVisible (vuModeBtn);
+    canvasRoot.addAndMakeVisible (vuModeBtn);
 
     loadIRBtn.onClick = [this] { openIRFileChooser(); };
-    addAndMakeVisible (loadIRBtn);
+    canvasRoot.addAndMakeVisible (loadIRBtn);
 
     lastIrName = audioProcessor.getLoadedIRName();
     irNameLbl.setText (lastIrName, juce::dontSendNotification);
     irNameLbl.setJustificationType (juce::Justification::centredLeft);
     irNameLbl.setColour (juce::Label::textColourId, juce::Colour (0xffc9b99e));
     irNameLbl.setFont (juce::Font (juce::FontOptions (9.5f)));
-    addAndMakeVisible (irNameLbl);
+    canvasRoot.addAndMakeVisible (irNameLbl);
 
     setupCombo (modeBox,      { "Reverb", "Re-Mic" }, modeLbl, "MODE");
     setupCombo (chainBox,     { "EQ-Comp -> Room/Ch", "Comp-EQ -> Room/Ch", "Room -> EQ-Comp-Ch", "Room -> Comp-EQ-Ch", "Room/Ch -> Comp-EQ" }, chainLbl, "ROUTING");
@@ -3175,14 +3181,14 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     eqSlotMic2Btn.onClick = [this] { setActiveEqSlot (1); };
     eqSlotMic3Btn.onClick = [this] { setActiveEqSlot (2); };
     eqSlotMic4Btn.onClick = [this] { setActiveEqSlot (3); };
-    addAndMakeVisible (eqSlotMainBtn);
-    addAndMakeVisible (eqSlotMic2Btn);
-    addAndMakeVisible (eqSlotMic3Btn);
-    addAndMakeVisible (eqSlotMic4Btn);
+    canvasRoot.addAndMakeVisible (eqSlotMainBtn);
+    canvasRoot.addAndMakeVisible (eqSlotMic2Btn);
+    canvasRoot.addAndMakeVisible (eqSlotMic3Btn);
+    canvasRoot.addAndMakeVisible (eqSlotMic4Btn);
 
     eqSlotInfoLbl.setJustificationType (juce::Justification::centredRight);
     eqSlotInfoLbl.setFont (juce::Font (juce::FontOptions (8.7f).withStyle ("Bold")));
-    addAndMakeVisible (eqSlotInfoLbl);
+    canvasRoot.addAndMakeVisible (eqSlotInfoLbl);
 
     eqOnBtn.onClick = [this]
     {
@@ -3233,10 +3239,10 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
             mirrorEqParamIfLinked ("HighFreq", static_cast<float> (idx));
     };
 
-    addAndMakeVisible (eqHpfKnob);
-    addAndMakeVisible (eqLowDualKnob);
-    addAndMakeVisible (eqMidDualKnob);
-    addAndMakeVisible (eqHighDualKnob);
+    canvasRoot.addAndMakeVisible (eqHpfKnob);
+    canvasRoot.addAndMakeVisible (eqLowDualKnob);
+    canvasRoot.addAndMakeVisible (eqMidDualKnob);
+    canvasRoot.addAndMakeVisible (eqHighDualKnob);
 
     setupKnob (vocalInSlider,    vocalInLbl,    "MIC IN",     StudioKnobStyle::VintageBrass, 360);
     setupKnob (vocalOutSlider,   vocalOutLbl,   "MIC OUT",    StudioKnobStyle::VintageBrass, 360);
@@ -3401,12 +3407,24 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     updateMonitorBoxForSource  (pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     lastStateRevision = audioProcessor.getStateRevision();
+    layoutControls();
+
+    const float savedScale = std::clamp (static_cast<float> (audioProcessor.apvts.state.getProperty ("uiScale", 1.0)), 0.75f, 1.35f);
+    lastSavedUiScale = savedScale;
+    setResizable (true, true);
+    setResizeLimits (945, 593, 1701, 1066);
+    if (auto* c = getConstrainer())
+        c->setFixedAspectRatio (1260.0 / 790.0);
+    setSize (static_cast<int> (std::round (1260.0f * savedScale)),
+             static_cast<int> (std::round (790.0f * savedScale)));
+
     startTimerHz (12);
 }
 
 BenBocazStudioProEditor::~BenBocazStudioProEditor()
 {
     endLinkedFarGesture();
+    canvasRoot.removeAllChildren();
     setLookAndFeel (nullptr);
 }
 
@@ -4225,7 +4243,7 @@ void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& labe
     slider.getProperties().set ("knobStyle", static_cast<int> (style));
     slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe0d1b8));
     slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible (slider);
+    canvasRoot.addAndMakeVisible (slider);
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
@@ -4234,7 +4252,7 @@ void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& labe
                                                                           : juce::Colour (0xffe5b05c);
     label.setColour (juce::Label::textColourId, lblCol);
     label.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
-    addAndMakeVisible (label);
+    canvasRoot.addAndMakeVisible (label);
 }
 
 void BenBocazStudioProEditor::setupStandKnob (juce::Slider& slider, juce::TextButton& selectBtn, const juce::String& text, int standIdx)
@@ -4247,33 +4265,48 @@ void BenBocazStudioProEditor::setupStandKnob (juce::Slider& slider, juce::TextBu
     slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe0d1b8));
     slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     slider.onDragStart = [this, standIdx] { roomPad.setSelectedStand (standIdx); };
-    addAndMakeVisible (slider);
+    canvasRoot.addAndMakeVisible (slider);
 
     selectBtn.setButtonText (text);
     selectBtn.setClickingTogglesState (false);
     selectBtn.onClick = [this, standIdx] { roomPad.setSelectedStand (standIdx); };
-    addAndMakeVisible (selectBtn);
+    canvasRoot.addAndMakeVisible (selectBtn);
 }
 
 void BenBocazStudioProEditor::setupCombo (juce::ComboBox& box, const juce::StringArray& items, juce::Label& label, const juce::String& text)
 {
     box.addItemList (items, 1);
-    addAndMakeVisible (box);
+    canvasRoot.addAndMakeVisible (box);
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centredLeft);
     label.setColour (juce::Label::textColourId, juce::Colour (0xffc9b89e));
     label.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
-    addAndMakeVisible (label);
+    canvasRoot.addAndMakeVisible (label);
 }
 
 void BenBocazStudioProEditor::paint (juce::Graphics& g)
 {
-    const auto& bgImg = assets->getOrCreateEditorBg (getWidth(), getHeight(), stageExpanded);
-    g.drawImage (bgImg, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
+    g.fillAll (juce::Colour (0xff120e0b));
 }
 
 void BenBocazStudioProEditor::resized()
+{
+    const float scaleX = static_cast<float> (getWidth())  / 1260.0f;
+    const float scaleY = static_cast<float> (getHeight()) / 790.0f;
+    const float scale  = std::clamp (std::min (scaleX, scaleY), 0.75f, 1.35f);
+    const float offX   = std::max (0.0f, (static_cast<float> (getWidth())  - 1260.0f * scale) * 0.5f);
+    const float offY   = std::max (0.0f, (static_cast<float> (getHeight()) - 790.0f  * scale) * 0.5f);
+    canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, offY));
+
+    if (std::abs (scale - lastSavedUiScale) > 0.005f)
+    {
+        lastSavedUiScale = scale;
+        audioProcessor.apvts.state.setProperty ("uiScale", static_cast<double> (scale), nullptr);
+    }
+}
+
+void BenBocazStudioProEditor::layoutControls()
 {
     modeLbl.setBounds       (390, 10, 96, 13);  modeBox.setBounds       (390, 25, 100, 25);
     chainLbl.setBounds      (500, 10, 165, 13); chainBox.setBounds      (500, 25, 176, 25);

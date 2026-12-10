@@ -51,6 +51,29 @@ public:
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
     std::uint8_t getSoloMask() const { return soloMask.load (std::memory_order_relaxed); }
 
+    // Monitoreo MONO rapido en Master + bloqueo opcional de IN/OUT al cambiar presets
+    void setMonoCheck (bool mono) noexcept { monoCheckAtomic.store (mono, std::memory_order_relaxed); }
+    bool isMonoCheck() const noexcept      { return monoCheckAtomic.load (std::memory_order_relaxed); }
+
+    // Undo / Redo interno
+    bool canUndo() const noexcept { return undoManager.canUndo(); }
+    bool canRedo() const noexcept { return undoManager.canRedo(); }
+    void performUndo();
+    void performRedo();
+    void beginUndoTransaction (const juce::String& name = {}) { undoManager.beginNewTransaction (name); }
+
+    // Comparador A / B en memoria (0% CPU, sobrevive al cerrar/reabrir ventana)
+    int  getActiveAbSlot() const noexcept { return activeAbSlot; }
+    void selectAbSlot (int slotIdx);
+    void copyActiveAbToOther();
+
+    // Gestor de Presets y Packs (.shpreset en ~/Library/Audio/Presets/Ben Bocaz Audio/Shangrila Studios)
+    static juce::File getPresetsRootFolder();
+    bool savePresetToFile (const juce::File& file) const;
+    bool loadPresetFromFile (const juce::File& file, bool keepIoGains);
+
+    // undoManager DEBE declararse antes que apvts para orden de construccion/destruccion seguro
+    juce::UndoManager undoManager;
     juce::AudioProcessorValueTreeState apvts;
 
 private:
@@ -86,7 +109,12 @@ private:
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<std::uint8_t> soloMask { 0 };
     std::atomic<bool> hostPlayingAtomic { false };
+    std::atomic<bool> monoCheckAtomic { false };
     std::atomic<std::uint32_t> stateRevision { 0 };
+
+    std::array<juce::ValueTree, 2> abSlots;
+    int  activeAbSlot = 0;
+    bool abInitialized = false;
 
     // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
     std::atomic<float>* pMode = nullptr;

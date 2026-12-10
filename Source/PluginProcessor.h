@@ -106,6 +106,7 @@ private:
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
+    std::atomic<float>* pFanDepth = nullptr;
 
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pMonitorType = nullptr;

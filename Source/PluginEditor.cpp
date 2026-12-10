@@ -685,7 +685,7 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
         const float signW = 166.0f;
         const float signH = 40.0f;
         const juce::Rectangle<float> signRect (static_cast<float> (header.getX()) + 14.0f,
-                                               static_cast<float> (header.getY()) + 7.0f,
+                                               static_cast<float> (header.getY()) + 14.0f,
                                                signW, signH);
 
         g.saveState();
@@ -706,36 +706,25 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
         if (neonTitleImg.isValid())
         {
             const juce::Rectangle<float> neonRect (static_cast<float> (header.getX()) + 186.0f,
-                                                   static_cast<float> (header.getY()) + 6.0f,
-                                                   156.0f, 38.0f);
+                                                   static_cast<float> (header.getY()) + 13.0f,
+                                                   156.0f, 40.0f);
             g.drawImage (neonTitleImg, neonRect,
                          juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid | juce::RectanglePlacement::onlyReduceInSize);
         }
         else
         {
             g.setColour (juce::Colour (0xfff6ead4));
-            g.setFont (juce::Font (juce::FontOptions (21.5f).withStyle ("Bold")));
+            g.setFont (juce::Font (juce::FontOptions (22.0f).withStyle ("Bold")));
             g.drawText ("STUDIOS",
-                        juce::Rectangle<int> (header.getX() + 190, header.getY() + 12, 160, 28),
+                        juce::Rectangle<int> (header.getX() + 190, header.getY() + 19, 160, 30),
                         juce::Justification::centredLeft);
         }
-
-        g.setColour (juce::Colour (0xffe5a94c));
-        g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle ("Bold")));
-        g.drawText ("RUSTIC ANALOG ROOMS  |  3D 4-STAND RE-MIC  |  VOCAL MIC MOD",
-                    juce::Rectangle<int> (header.getX() + 14, header.getY() + 50, 358, 14),
-                    juce::Justification::centredLeft);
     }
     else
     {
         g.setColour (juce::Colour (0xfff6ead4));
-        g.setFont (juce::Font (juce::FontOptions (21.0f).withStyle ("Bold")));
-        g.drawText ("SHANGRILA STUDIOS", header.reduced (14, 8).removeFromTop (26), juce::Justification::centredLeft);
-
-        g.setColour (juce::Colour (0xffe5a94c));
-        g.setFont (juce::Font (juce::FontOptions (9.6f).withStyle ("Bold")));
-        g.drawText ("RUSTIC ANALOG ROOMS  |  3D 4-STAND RE-MIC  |  VOCAL MIC MOD",
-                    header.reduced (14, 0).withTrimmedTop (38), juce::Justification::centredLeft);
+        g.setFont (juce::Font (juce::FontOptions (22.0f).withStyle ("Bold")));
+        g.drawText ("SHANGRILA STUDIOS", header.reduced (14, 18), juce::Justification::centredLeft);
     }
 
     auto presetBar = bounds.removeFromTop (32);
@@ -760,9 +749,18 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
         g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
     };
 
+    auto drawFanCapsule = [&] (juce::Rectangle<float> box)
+    {
+        g.setColour (juce::Colour (0xff100c09).withAlpha (0.92f));
+        g.fillRoundedRectangle (box, 5.0f);
+        g.setColour (juce::Colour (0xffa6824e).withAlpha (0.78f));
+        g.drawRoundedRectangle (box, 5.0f, 1.15f);
+    };
+
     if (stageExpanded)
     {
         drawPanel ({ 24, 108, 1212, 668 }, "LIVE ROOM 3D STAGE  (EXPANDED VIEW)");
+        drawFanCapsule ({ 714.0f, 110.0f, 206.0f, 26.0f });
     }
     else
     {
@@ -772,6 +770,8 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
         drawPanel ({ 24,   568, 576, 208 }, "ANALOG CONSOLE EQ");
         drawPanel ({ 612,  568, 476, 208 }, "OUTBOARD & PARALLEL COMP");
         drawPanel ({ 1100, 568, 136, 208 }, "MASTER");
+
+        drawFanCapsule ({ 428.0f, 110.0f, 206.0f, 26.0f });
 
         g.setColour (juce::Colour (0xff614e39).withAlpha (0.55f));
         g.drawHorizontalLine (286, 36.0f, 268.0f);
@@ -1487,6 +1487,66 @@ void DualConcentricEqKnob::mouseWheelMove (const juce::MouseEvent& e, const juce
         const int nextIdx = std::clamp (freqIdx + step, 0, maxIdx);
         freqAtt->setValueAsCompleteGesture (static_cast<float> (nextIdx));
         if (onUserFreqChanged) onUserFreqChanged (nextIdx);
+    }
+}
+
+//==============================================================================
+// MiniIconButton (Flechas vectoriales nitidas <, >, Undo, Redo)
+//==============================================================================
+void MiniIconButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
+{
+    auto area = getLocalBounds().toFloat().reduced (0.5f);
+    const bool en = isEnabled();
+
+    g.setColour (isDown ? juce::Colour (0xffd69d46)
+                        : (isOver && en ? juce::Colour (0xff3c3024) : juce::Colour (0xff1f1914)));
+    g.fillRoundedRectangle (area, 4.0f);
+    g.setColour (en ? juce::Colour (0xffb08546) : juce::Colour (0xff4d3f31));
+    g.drawRoundedRectangle (area, 4.0f, 1.0f);
+
+    const float cx = area.getCentreX();
+    const float cy = area.getCentreY();
+    const juce::Colour col = isDown ? juce::Colour (0xff14100d)
+                                    : (en ? juce::Colour (0xfff4e6cc) : juce::Colour (0xff6e6152));
+    g.setColour (col);
+
+    if (iconType == IconType::Prev || iconType == IconType::Next)
+    {
+        const float dir = (iconType == IconType::Next) ? 1.0f : -1.0f;
+        juce::Path tri;
+        tri.addTriangle (cx - dir * 3.0f, cy - 4.0f,
+                         cx - dir * 3.0f, cy + 4.0f,
+                         cx + dir * 3.8f, cy);
+        g.fillPath (tri);
+    }
+    else
+    {
+        const bool isUndo = (iconType == IconType::Undo);
+        juce::Path arc;
+        if (isUndo)
+        {
+            arc.startNewSubPath (cx - 4.2f, cy - 1.4f);
+            arc.quadraticTo     (cx + 0.8f, cy - 5.2f, cx + 4.4f, cy - 0.6f);
+            arc.quadraticTo     (cx + 5.2f, cy + 3.4f, cx + 0.5f, cy + 4.0f);
+            g.strokePath (arc, juce::PathStrokeType (1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path tip;
+            tip.startNewSubPath (cx - 4.8f, cy - 4.8f);
+            tip.lineTo          (cx - 5.2f, cy - 0.8f);
+            tip.lineTo          (cx - 1.0f, cy - 0.8f);
+            g.strokePath (tip, juce::PathStrokeType (1.40f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        }
+        else
+        {
+            arc.startNewSubPath (cx + 4.2f, cy - 1.4f);
+            arc.quadraticTo     (cx - 0.8f, cy - 5.2f, cx - 4.4f, cy - 0.6f);
+            arc.quadraticTo     (cx - 5.2f, cy + 3.4f, cx - 0.5f, cy + 4.0f);
+            g.strokePath (arc, juce::PathStrokeType (1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path tip;
+            tip.startNewSubPath (cx + 4.8f, cy - 4.8f);
+            tip.lineTo          (cx + 5.2f, cy - 0.8f);
+            tip.lineTo          (cx + 1.0f, cy - 0.8f);
+            g.strokePath (tip, juce::PathStrokeType (1.40f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        }
     }
 }
 
@@ -2416,15 +2476,15 @@ void Studio4MicStagePad::drawTipsOverlay (juce::Graphics& g, juce::Rectangle<flo
 
         "1. Dual Cab Wall: MAIN STEREO X-Y centered + 2:ROOM PAIR wide.\n"
         "2. Shoegaze Bloom: Raise ROOM ATTACK + Ceiling Fan MED + Chamber 8.\n"
-        "3. EQ Dual Rings: Drag center for Gain (dB), outer ring for Freq (Hz).",
+        "3. Precision Move: Hold SHIFT while dragging a stand to lock X or Y axis.",
 
-        "1. Sub Anchor: Keep 1:MAIN Mono close/center + Pultec 60 Hz boost.\n"
+        "1. Sub Anchor: Keep 1:MAIN Mono close/center + El Gringo NY 60 Hz boost.\n"
         "2. Wide Top Safe: DE-MUD ON keeps subs mono while room opens mids.\n"
-        "3. Re-Amp Bass Synth: Drive Neve + 1176 to glue synth bass into wood.",
+        "3. Re-Amp Bass Synth: Drive El British 73 + El Rayo 76 into cedar wood.",
 
         "1. Zero Double-Cab: Full 20Hz-20kHz path for NAM/IR captures & synths.\n"
         "2. Mono or Stereo: Toggle MAIN STEREO to match your pedalboard output.\n"
-        "3. Console Only: Turn ROOM OFF to use pure Neve/Pultec/Comp + Chambers.",
+        "3. Console Only: Turn ROOM OFF for pure El British 73 / El Gringo NY + Chambers.",
 
         "1. Real Floor Wedge: Adds 12\" Guitar / 15\" Bass / Flat cab projection.\n"
         "2. Stereo FRFR Rig: Turn MAIN STEREO ON for dual stereo FRFR wedges.\n"
@@ -2864,11 +2924,14 @@ void Studio4MicStagePad::mouseDown (const juce::MouseEvent& e)
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
 
     const auto currentBase = getStandBasePos (selectedStand, area);
+    dragStartBase = currentBase;
+    dragAxisLock = 0;
     if (dist < 48.0f)
         dragOffset = currentBase - e.position;
     else
     {
         dragOffset = { 0.0f, 0.0f };
+        dragStartBase = e.position;
         updateStandFromBasePoint (selectedStand, e.position, area);
     }
     repaint();
@@ -2890,12 +2953,29 @@ void Studio4MicStagePad::mouseDrag (const juce::MouseEvent& e)
 {
     if (! isDragging) return;
     auto area = getLocalBounds().toFloat().reduced (2.0f);
-    updateStandFromBasePoint (selectedStand, e.position + dragOffset, area);
+    auto targetBase = e.position + dragOffset;
+
+    if (e.mods.isShiftDown())
+    {
+        const float dx = std::abs (targetBase.x - dragStartBase.x);
+        const float dy = std::abs (targetBase.y - dragStartBase.y);
+        if (dragAxisLock == 0 && (dx > 4.0f || dy > 4.0f))
+            dragAxisLock = (dx >= dy) ? 1 : 2;
+        if (dragAxisLock == 1)      targetBase.y = dragStartBase.y;
+        else if (dragAxisLock == 2) targetBase.x = dragStartBase.x;
+    }
+    else
+    {
+        dragAxisLock = 0;
+    }
+
+    updateStandFromBasePoint (selectedStand, targetBase, area);
 }
 
 void Studio4MicStagePad::mouseUp (const juce::MouseEvent& e)
 {
     isDragging = false;
+    dragAxisLock = 0;
     endDragGesture();
     mouseMove (e);
 }
@@ -2957,6 +3037,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     pFanSpeed   = audioProcessor.apvts.getRawParameterValue ("fanSpeed");
     pFanTarget  = audioProcessor.apvts.getRawParameterValue ("fanTarget");
     pFanReverse = audioProcessor.apvts.getRawParameterValue ("fanReverse");
+    pChamberType = audioProcessor.apvts.getRawParameterValue ("chamberType");
     pEqSlotOn[0]   = audioProcessor.apvts.getRawParameterValue ("eqOn");
     pEqSlotType[0] = audioProcessor.apvts.getRawParameterValue ("eqType");
     for (int m = 2; m <= 4; ++m)
@@ -2972,62 +3053,62 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     roomPad.onSelectedStandChanged = [this] (int selIdx) { updateSelectedStandButtonsUI (selIdx); };
 
-    presetLbl.setText ("PRESETS", juce::dontSendNotification);
+    presetLbl.setText ("PRESET", juce::dontSendNotification);
     presetLbl.setColour (juce::Label::textColourId, juce::Colour (0xffe5a94c));
-    presetLbl.setFont (juce::Font (juce::FontOptions (9.6f).withStyle ("Bold")));
+    presetLbl.setFont (juce::Font (juce::FontOptions (9.4f).withStyle ("Bold")));
     canvasRoot.addAndMakeVisible (presetLbl);
 
-    presetBox.addItemList ({
-        "01. Vocal - Studio A Lead Pro",
-        "02. Vocal - Studio B Intimate Dry",
-        "03. Vocal - Mod SM7B to Sony C-800G",
-        "04. Vocal - Tight Haas Doubler (L/R)",
-        "05. Vocal - Wide Chorus + Room Bloom",
-        "06. Vocal - 1176 Vocal Slam (Upfront)",
-        "07. Vocal - Backing Vocals Bus Spread",
-        "08. Creative - Vocal Thru Mono Guitar Cab",
-        "09. Synth - Analog Room Depth (Ensemble)",
-        "10. Synth - Pad Ceiling Fan Swirl (Drift)",
-        "11. Synth/Keys - Rhodes Leslie Fan (Fast)",
-        "12. Synth - Arpeggio Haas 3D Widener",
-        "13. Synth - Distance Phaser / Comb Room",
-        "14. Synth - Swedien Altec 604 Re-Mic",
-        "15. Synth - Swedien NS-10M Punch",
-        "16. Piano - Creative Fan Drift Chamber",
-        "17. Bass Synth - Sub Anchor + Wide Top",
-        "18. Bass Synth - Re-Amped Bass Cab Grit",
-        "19. Bass Synth - Club Wedge (Volcano)",
-        "20. Bass Guitar - Warm Motown (Pultec)",
-        "21. Bass Guitar - Rock Growl & Wood",
-        "22. Guitar - On-Axis Cone Center (Bite)",
-        "23. Guitar - Off-Axis Edge (Smooth)",
-        "24. Guitar - Close + Room Blend (70s)",
-        "25. Guitar - Jimmy Page Distance (Volcano)",
-        "26. Guitar - Mono to Stereo Haas Wall",
-        "27. Guitar - Distance Comb / Hollow Phase",
-        "28. Guitar - Out-of-Phase Indie / Funk",
-        "29. Guitar Stereo - Dual Cab Studio Wall",
-        "30. Guitar Stereo - Shoegaze Fan Bloom",
-        "31. Drums - Studio A Room Punch",
-        "32. Drums - Studio B 70s Dead Booth",
-        "33. Drums - Volcano Bonham Epic Hall",
-        "34. Drums - Glyn Johns Asymmetric Kit",
-        "35. Drums - Transient-Safe Room Bloom",
-        "36. Creative - Drums Thru Mono Guitar Cab",
-        "37. Creative - Psych Fan Drum Room",
-        "38. 3D Song Listening - Studio A (Altec)",
-        "39. 3D Song Listening - Studio B (NS-10M)",
-        "40. Aux 100% Wet - Abbey Road Chamber 3"
-    }, 1);
-    const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
-    presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
+    prevPresetBtn.onClick = [this] { stepPreset (-1); };
+    nextPresetBtn.onClick = [this] { stepPreset (1); };
+    presetMenuBtn.onClick = [this] { showPresetPackMenu(); };
+    canvasRoot.addAndMakeVisible (prevPresetBtn);
+    canvasRoot.addAndMakeVisible (presetBox);
+    canvasRoot.addAndMakeVisible (nextPresetBtn);
+    canvasRoot.addAndMakeVisible (presetMenuBtn);
+
     presetBox.onChange = [this]
     {
-        const int idx = presetBox.getSelectedItemIndex();
-        audioProcessor.apvts.state.setProperty ("currentPreset", idx, nullptr);
-        applyFactoryPreset (idx);
+        const int id = presetBox.getSelectedId();
+        if (id > 0)
+            selectPresetByMenuId (id);
     };
-    canvasRoot.addAndMakeVisible (presetBox);
+
+    const juce::String savedPresetPath = audioProcessor.apvts.state.getProperty ("currentPresetPath").toString();
+    const int savedPresetIdx = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
+    rebuildPresetMenu (savedPresetPath, savedPresetIdx);
+
+    abABtn.setClickingTogglesState (false);
+    abBBtn.setClickingTogglesState (false);
+    abABtn.onClick    = [this] { audioProcessor.selectAbSlot (0); updateAbButtonsUI(); };
+    abBBtn.onClick    = [this] { audioProcessor.selectAbSlot (1); updateAbButtonsUI(); };
+    abCopyBtn.onClick = [this] { audioProcessor.copyActiveAbToOther(); updateAbButtonsUI(); };
+    canvasRoot.addAndMakeVisible (abABtn);
+    canvasRoot.addAndMakeVisible (abBBtn);
+    canvasRoot.addAndMakeVisible (abCopyBtn);
+
+    undoBtn.onClick = [this] { audioProcessor.performUndo(); updateUndoRedoButtonsUI(); };
+    redoBtn.onClick = [this] { audioProcessor.performRedo(); updateUndoRedoButtonsUI(); };
+    canvasRoot.addAndMakeVisible (undoBtn);
+    canvasRoot.addAndMakeVisible (redoBtn);
+
+    const bool savedMono = static_cast<bool> (audioProcessor.apvts.state.getProperty ("monoCheck", false));
+    monoCheckBtn.setToggleState (savedMono, juce::dontSendNotification);
+    audioProcessor.setMonoCheck (savedMono);
+    monoCheckBtn.onClick = [this]
+    {
+        const bool m = monoCheckBtn.getToggleState();
+        audioProcessor.setMonoCheck (m);
+        audioProcessor.apvts.state.setProperty ("monoCheck", m, nullptr);
+    };
+    canvasRoot.addAndMakeVisible (monoCheckBtn);
+
+    const bool savedIoLock = static_cast<bool> (audioProcessor.apvts.state.getProperty ("ioLock", false));
+    ioLockBtn.setToggleState (savedIoLock, juce::dontSendNotification);
+    ioLockBtn.onClick = [this]
+    {
+        audioProcessor.apvts.state.setProperty ("ioLock", ioLockBtn.getToggleState(), nullptr);
+    };
+    canvasRoot.addAndMakeVisible (ioLockBtn);
 
     const bool savedSnap = static_cast<bool> (audioProcessor.apvts.state.getProperty ("snapCenter", true));
     snapCenterBtn.setToggleState (savedSnap, juce::dontSendNotification);
@@ -3171,10 +3252,10 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setupCombo (monitorBox,   { "Altec Main", "NS-10 Nearfield", "JBL PA Wedge" }, monitorLbl, "MONITOR SPEAKER");
     setupCombo (roomBox,      { "Studio A (Shangri-La)", "Studio B (Canyon)", "Volcano" }, roomLbl, "STUDIO ROOM");
     setupCombo (wallsBox,     { "Tight / Damped", "Live / Cedar Wood" }, wallsLbl, "ROOM WALLS");
-    setupCombo (eqTubeBox,    { "Neve Class-A", "Pultec 12AX7", "API 2520", "SSL Clean" }, eqTubeLbl, "TUBE CIRCUIT");
+    setupCombo (eqTubeBox,    { "El British 73 (Class-A)", "El Gringo NY (Tube)", "El Gringo 55 (Punch)", "El Pulcro (Clean)" }, eqTubeLbl, "TUBE CIRCUIT");
     setupCombo (chamberBox,   { "Chamber 1 (Bright)", "Chamber 3 (Classic)", "Chamber 5 (Deep)", "Chamber 8 (Dense)", "Custom WAV IR" }, chamberLbl, "ECHO CHAMBER");
-    setupCombo (eqTypeBox,    { "Neve 1073 (British)", "Pultec EQP-1A (Tube)", "API 550A (Punch)", "SSL 4000E (Clean)" }, eqTypeLbl, "EQ MODEL");
-    setupCombo (compBox,      { "1176LN (FET)", "LA-2A (Opto)", "Mastering (Tube)" }, compLbl, "COMP MODEL");
+    setupCombo (eqTypeBox,    { "El British 73 (Warm)", "El Gringo NY (Tube)", "El Gringo 55 (Punch)", "El Pulcro (Clean)" }, eqTypeLbl, "EQ MODEL");
+    setupCombo (compBox,      { "El Rayo 76 (FET)", "Pasadena 2A (Opto)", "Mastering Tube" }, compLbl, "COMP MODEL");
     setupCombo (parRouteBox,  { "All Bus", "Room Mics", "Chamber", "Main Mic" }, parRouteLbl, "PAR ROUTE");
 
     eqSlotMainBtn.onClick = [this] { setActiveEqSlot (0); };
@@ -3406,6 +3487,9 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setActiveEqSlot (0);
     updateMonitorBoxForSource  (pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0);
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
+    updateChamberDecayFormatting (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1);
+    updateAbButtonsUI();
+    updateUndoRedoButtonsUI();
     lastStateRevision = audioProcessor.getStateRevision();
     layoutControls();
 
@@ -3454,8 +3538,18 @@ void BenBocazStudioProEditor::syncUiPrefsFromState()
     roomPad.setLinkAirDecca (savedLink);
     updateEqSlotHeaderUI();
 
+    const bool savedMono = static_cast<bool> (audioProcessor.apvts.state.getProperty ("monoCheck", false));
+    monoCheckBtn.setToggleState (savedMono, juce::dontSendNotification);
+    audioProcessor.setMonoCheck (savedMono);
+
+    const bool savedIoLock = static_cast<bool> (audioProcessor.apvts.state.getProperty ("ioLock", false));
+    ioLockBtn.setToggleState (savedIoLock, juce::dontSendNotification);
+
+    const juce::String savedPresetPath = audioProcessor.apvts.state.getProperty ("currentPresetPath").toString();
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
-    presetBox.setSelectedItemIndex (std::clamp (savedPreset, 0, presetBox.getNumItems() - 1), juce::dontSendNotification);
+    rebuildPresetMenu (savedPresetPath, savedPreset);
+    updateAbButtonsUI();
+    updateUndoRedoButtonsUI();
 }
 
 void BenBocazStudioProEditor::timerCallback()
@@ -3507,6 +3601,16 @@ void BenBocazStudioProEditor::timerCallback()
     const int srcNow = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
     if (srcNow != lastSourceForMonIdx)
         updateMonitorBoxForSource (srcNow);
+
+    const int chNow = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1;
+    if (chNow != lastChamberTypeIdx)
+        updateChamberDecayFormatting (chNow);
+
+    if (audioProcessor.canUndo() != lastCanUndo || audioProcessor.canRedo() != lastCanRedo)
+        updateUndoRedoButtonsUI();
+
+    if (audioProcessor.getActiveAbSlot() != lastAbSlotUi)
+        updateAbButtonsUI();
 
     const auto curIrName = audioProcessor.getLoadedIRName();
     if (curIrName != lastIrName)
@@ -3721,6 +3825,11 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     const juce::ScopedValueSetter<bool> presetGuard (isApplyingPreset, true);
     sourcePopupWasActive = false;
     sourceGraceTicks = 0;
+    audioProcessor.beginUndoTransaction ("Factory Preset");
+
+    const bool keepIo = ioLockBtn.getToggleState();
+    const float keptIn  = audioProcessor.apvts.getRawParameterValue ("inputGain")  != nullptr ? audioProcessor.apvts.getRawParameterValue ("inputGain")->load (std::memory_order_relaxed)  : 0.0f;
+    const float keptOut = audioProcessor.apvts.getRawParameterValue ("outputGain") != nullptr ? audioProcessor.apvts.getRawParameterValue ("outputGain")->load (std::memory_order_relaxed) : 0.0f;
 
     auto setParam = [this] (const juce::String& id, float plainVal)
     {
@@ -3794,8 +3903,8 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("compMix", 1.0f);
     setParam ("compScLink", 1.0f);
     setParam ("compScFilter", 0.0f);
-    setParam ("inputGain", 0.0f);
-    setParam ("outputGain", 0.0f);
+    setParam ("inputGain",  keepIo ? keptIn  : 0.0f);
+    setParam ("outputGain", keepIo ? keptOut : 0.0f);
 
     switch (idx)
     {
@@ -4212,6 +4321,393 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     lastEqModelIdx = -1;
     updateEqFreqLabelsForModel (finalEq);
     updateMonitorBoxForSource (finalSrc);
+    updateChamberDecayFormatting (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1);
+}
+
+void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathOrEmpty, int selectFactoryIdx)
+{
+    static const juce::StringArray factoryNames {
+        "01. Vocal - Studio A Lead Pro",
+        "02. Vocal - Studio B Intimate Dry",
+        "03. Vocal - Mod SM7B to Sony C-800G",
+        "04. Vocal - Tight Haas Doubler (L/R)",
+        "05. Vocal - Wide Chorus + Room Bloom",
+        "06. Vocal - El Rayo 76 Vocal Slam",
+        "07. Vocal - Backing Vocals Bus Spread",
+        "08. Creative - Vocal Thru Mono Guitar Cab",
+        "09. Synth - Analog Room Depth (Ensemble)",
+        "10. Synth - Pad Ceiling Fan Swirl (Drift)",
+        "11. Synth/Keys - Rhodes Leslie Fan (Fast)",
+        "12. Synth - Arpeggio Haas 3D Widener",
+        "13. Synth - Distance Phaser / Comb Room",
+        "14. Synth - Swedien Altec 604 Re-Mic",
+        "15. Synth - Swedien NS-10M Punch",
+        "16. Piano - Creative Fan Drift Chamber",
+        "17. Bass Synth - Sub Anchor + Wide Top",
+        "18. Bass Synth - Re-Amped Bass Cab Grit",
+        "19. Bass Synth - Club Wedge (Volcano)",
+        "20. Bass Guitar - Warm Motown (El Gringo NY)",
+        "21. Bass Guitar - Rock Growl & Wood",
+        "22. Guitar - On-Axis Cone Center (Bite)",
+        "23. Guitar - Off-Axis Edge (Smooth)",
+        "24. Guitar - Close + Room Blend (70s)",
+        "25. Guitar - Jimmy Page Distance (Volcano)",
+        "26. Guitar - Mono to Stereo Haas Wall",
+        "27. Guitar - Distance Comb / Hollow Phase",
+        "28. Guitar - Out-of-Phase Indie / Funk",
+        "29. Guitar Stereo - Dual Cab Studio Wall",
+        "30. Guitar Stereo - Shoegaze Fan Bloom",
+        "31. Drums - Studio A Room Punch",
+        "32. Drums - Studio B 70s Dead Booth",
+        "33. Drums - Volcano Bonham Epic Hall",
+        "34. Drums - Glyn Johns Asymmetric Kit",
+        "35. Drums - Transient-Safe Room Bloom",
+        "36. Creative - Drums Thru Mono Guitar Cab",
+        "37. Creative - Psych Fan Drum Room",
+        "38. 3D Song Listening - Studio A (Altec)",
+        "39. 3D Song Listening - Studio B (NS-10M)",
+        "40. Aux 100% Wet - Abbey Road Chamber 3"
+    };
+
+    presetEntries.clear();
+    presetBox.clear (juce::dontSendNotification);
+
+    presetBox.addSectionHeading ("FACTORY (40)");
+    for (int i = 0; i < factoryNames.size(); ++i)
+    {
+        const int id = i + 1;
+        presetBox.addItem (factoryNames[i], id);
+        PresetEntry e;
+        e.menuId      = id;
+        e.isFactory   = true;
+        e.factoryIdx  = i;
+        e.bankName    = "Factory";
+        e.displayName = factoryNames[i];
+        presetEntries.push_back (e);
+    }
+
+    int nextId = 100;
+    const auto rootDir = BenBocazStudioProProcessor::getPresetsRootFolder();
+    if (rootDir.isDirectory())
+    {
+        // Presets sueltos en la raiz (si existen)
+        juce::Array<juce::File> rootFiles;
+        rootDir.findChildFiles (rootFiles, juce::File::findFiles, false, "*.shpreset;*.xml");
+        rootFiles.sort();
+        if (! rootFiles.isEmpty())
+        {
+            presetBox.addSeparator();
+            presetBox.addSectionHeading ("CUSTOM");
+            for (const auto& f : rootFiles)
+            {
+                const int id = nextId++;
+                const auto name = f.getFileNameWithoutExtension();
+                presetBox.addItem (name, id);
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = false;
+                e.bankName    = "Custom";
+                e.displayName = name;
+                e.file        = f;
+                presetEntries.push_back (e);
+            }
+        }
+
+        // Subcarpetas = Bancos / Packs (User primero, luego Packs alfabeticos)
+        juce::Array<juce::File> bankDirs;
+        rootDir.findChildFiles (bankDirs, juce::File::findDirectories, false);
+        bankDirs.sort();
+
+        std::vector<juce::File> orderedDirs;
+        for (const auto& d : bankDirs)
+            if (d.getFileName().equalsIgnoreCase ("User"))
+                orderedDirs.push_back (d);
+        for (const auto& d : bankDirs)
+            if (! d.getFileName().equalsIgnoreCase ("User"))
+                orderedDirs.push_back (d);
+
+        for (const auto& dir : orderedDirs)
+        {
+            juce::Array<juce::File> files;
+            dir.findChildFiles (files, juce::File::findFiles, false, "*.shpreset;*.xml");
+            files.sort();
+            if (files.isEmpty()) continue;
+
+            presetBox.addSeparator();
+            presetBox.addSectionHeading (dir.getFileName().toUpperCase());
+            for (const auto& f : files)
+            {
+                const int id = nextId++;
+                const auto name = f.getFileNameWithoutExtension();
+                presetBox.addItem ("[" + dir.getFileName() + "] " + name, id);
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = false;
+                e.bankName    = dir.getFileName();
+                e.displayName = name;
+                e.file        = f;
+                presetEntries.push_back (e);
+            }
+        }
+    }
+
+    int targetMenuId = 1;
+    bool matched = false;
+    if (selectPathOrEmpty.isNotEmpty())
+    {
+        for (const auto& e : presetEntries)
+        {
+            if (! e.isFactory && e.file.getFullPathName() == selectPathOrEmpty)
+            {
+                targetMenuId = e.menuId;
+                matched = true;
+                break;
+            }
+        }
+    }
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < factoryNames.size())
+        targetMenuId = selectFactoryIdx + 1;
+
+    activePresetMenuId = targetMenuId;
+    presetBox.setSelectedId (targetMenuId, juce::dontSendNotification);
+}
+
+void BenBocazStudioProEditor::selectPresetByMenuId (int menuId)
+{
+    for (const auto& e : presetEntries)
+    {
+        if (e.menuId != menuId) continue;
+
+        activePresetMenuId = menuId;
+        if (e.isFactory)
+        {
+            audioProcessor.apvts.state.setProperty ("currentPreset", e.factoryIdx, nullptr);
+            audioProcessor.apvts.state.removeProperty ("currentPresetPath", nullptr);
+            applyFactoryPreset (e.factoryIdx);
+        }
+        else if (e.file.existsAsFile())
+        {
+            if (audioProcessor.loadPresetFromFile (e.file, ioLockBtn.getToggleState()))
+            {
+                lastStateRevision = audioProcessor.getStateRevision();
+                const int finalSrc = pSource != nullptr ? static_cast<int> (pSource->load (std::memory_order_relaxed)) : 0;
+                updateMonitorBoxForSource (finalSrc);
+                const int finalCh = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1;
+                updateChamberDecayFormatting (finalCh);
+                updateUndoRedoButtonsUI();
+                roomPad.repaint();
+            }
+        }
+        return;
+    }
+}
+
+void BenBocazStudioProEditor::stepPreset (int delta)
+{
+    if (presetEntries.empty()) return;
+    int curPos = 0;
+    for (size_t i = 0; i < presetEntries.size(); ++i)
+    {
+        if (presetEntries[i].menuId == activePresetMenuId)
+        {
+            curPos = static_cast<int> (i);
+            break;
+        }
+    }
+    const int n = static_cast<int> (presetEntries.size());
+    const int nextPos = (curPos + delta + n) % n;
+    const int nextId = presetEntries[static_cast<size_t> (nextPos)].menuId;
+    presetBox.setSelectedId (nextId, juce::sendNotificationSync);
+}
+
+void BenBocazStudioProEditor::showPresetPackMenu()
+{
+    bool canDeleteCurrent = false;
+    juce::File currentUserFile;
+    for (const auto& e : presetEntries)
+    {
+        if (e.menuId == activePresetMenuId && ! e.isFactory && e.file.existsAsFile())
+        {
+            canDeleteCurrent = true;
+            currentUserFile = e.file;
+            break;
+        }
+    }
+
+    juce::PopupMenu menu;
+    menu.addItem (1, "Save Preset As (.shpreset)...");
+    menu.addItem (2, "Import Preset Pack (.zip / .shpreset)...");
+    menu.addSeparator();
+    menu.addItem (3, "Delete Current User Preset", canDeleteCurrent);
+    menu.addItem (4, "Refresh Banks");
+    menu.addItem (5, "Open Presets Folder in Finder");
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetMenuBtn),
+                        [this, currentUserFile] (int result)
+    {
+        if (result == 1)      openSavePresetDialog();
+        else if (result == 2) openImportPackDialog();
+        else if (result == 3 && currentUserFile.existsAsFile())
+        {
+            currentUserFile.moveToTrash();
+            audioProcessor.apvts.state.removeProperty ("currentPresetPath", nullptr);
+            rebuildPresetMenu ({}, static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0)));
+        }
+        else if (result == 4)
+        {
+            rebuildPresetMenu (audioProcessor.apvts.state.getProperty ("currentPresetPath").toString(),
+                               static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0)));
+        }
+        else if (result == 5)
+        {
+            auto dir = BenBocazStudioProProcessor::getPresetsRootFolder().getChildFile ("User");
+            dir.createDirectory();
+            dir.getParentDirectory().revealToUser();
+        }
+    });
+}
+
+void BenBocazStudioProEditor::openSavePresetDialog()
+{
+    auto userDir = BenBocazStudioProProcessor::getPresetsRootFolder().getChildFile ("User");
+    userDir.createDirectory();
+    auto defaultFile = userDir.getChildFile ("My Shangrila Preset.shpreset");
+
+    fileChooser = std::make_unique<juce::FileChooser> ("Save Shangrila Studios Preset (.shpreset)", defaultFile, "*.shpreset");
+    auto flags = juce::FileBrowserComponent::saveMode
+               | juce::FileBrowserComponent::canSelectFiles
+               | juce::FileBrowserComponent::warnAboutOverwriting;
+
+    fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
+    {
+        auto target = fc.getResult();
+        if (target == juce::File()) return;
+        if (! target.hasFileExtension (".shpreset"))
+            target = target.withFileExtension (".shpreset");
+
+        if (audioProcessor.savePresetToFile (target))
+        {
+            audioProcessor.apvts.state.setProperty ("currentPresetPath", target.getFullPathName(), nullptr);
+            rebuildPresetMenu (target.getFullPathName(), -1);
+        }
+    });
+}
+
+void BenBocazStudioProEditor::openImportPackDialog()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Preset Pack (.zip or .shpreset)", juce::File{}, "*.zip;*.shpreset");
+    auto flags = juce::FileBrowserComponent::openMode
+               | juce::FileBrowserComponent::canSelectFiles
+               | juce::FileBrowserComponent::canSelectMultipleItems;
+
+    fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
+    {
+        const auto results = fc.getResults();
+        if (results.isEmpty()) return;
+
+        auto rootDir = BenBocazStudioProProcessor::getPresetsRootFolder();
+        rootDir.createDirectory();
+        juce::String firstImportedPath;
+
+        for (const auto& f : results)
+        {
+            if (! f.existsAsFile()) continue;
+
+            if (f.hasFileExtension (".zip"))
+            {
+                juce::ZipFile zip (f);
+                auto bankDir = rootDir.getChildFile (f.getFileNameWithoutExtension());
+                bankDir.createDirectory();
+
+                for (int i = 0; i < zip.getNumEntries(); ++i)
+                {
+                    if (const auto* entry = zip.getEntry (i))
+                    {
+                        if (entry->isSymbolicLink || entry->filename.endsWithChar ('/')) continue;
+                        if (entry->filename.contains ("__MACOSX") || entry->filename.startsWithChar ('.')) continue;
+
+                        const juce::String rawName  = entry->filename.replaceCharacter ('\\', '/');
+                        const juce::String safeName = rawName.fromLastOccurrenceOf ("/", false, false);
+                        if (safeName.isEmpty() || safeName.startsWithChar ('.')) continue;
+                        if (! safeName.endsWithIgnoreCase (".shpreset") && ! safeName.endsWithIgnoreCase (".xml"))
+                            continue;
+
+                        auto destFile = bankDir.getChildFile (safeName);
+                        if (auto stream = std::unique_ptr<juce::InputStream> (zip.createStreamForEntry (i)))
+                        {
+                            destFile.deleteFile();
+                            if (auto out = destFile.createOutputStream())
+                            {
+                                out->writeFromInputStream (*stream, -1);
+                                out->flush();
+                                if (firstImportedPath.isEmpty())
+                                    firstImportedPath = destFile.getFullPathName();
+                            }
+                        }
+                    }
+                }
+            }
+            else if (f.hasFileExtension (".shpreset") || f.hasFileExtension (".xml"))
+            {
+                auto userDir = rootDir.getChildFile ("User");
+                userDir.createDirectory();
+                auto destFile = userDir.getChildFile (f.getFileName());
+                if (f.copyFileTo (destFile) && firstImportedPath.isEmpty())
+                    firstImportedPath = destFile.getFullPathName();
+            }
+        }
+
+        rebuildPresetMenu (firstImportedPath.isNotEmpty()
+                               ? firstImportedPath
+                               : audioProcessor.apvts.state.getProperty ("currentPresetPath").toString(),
+                           static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0)));
+    });
+}
+
+void BenBocazStudioProEditor::updateAbButtonsUI()
+{
+    lastAbSlotUi = audioProcessor.getActiveAbSlot();
+    abABtn.setToggleState (lastAbSlotUi == 0, juce::dontSendNotification);
+    abBBtn.setToggleState (lastAbSlotUi == 1, juce::dontSendNotification);
+    abCopyBtn.setButtonText (lastAbSlotUi == 0 ? "A>B" : "B>A");
+}
+
+void BenBocazStudioProEditor::updateUndoRedoButtonsUI()
+{
+    lastCanUndo = audioProcessor.canUndo();
+    lastCanRedo = audioProcessor.canRedo();
+    undoBtn.setEnabled (lastCanUndo);
+    redoBtn.setEnabled (lastCanRedo);
+    undoBtn.repaint();
+    redoBtn.repaint();
+}
+
+void BenBocazStudioProEditor::updateChamberDecayFormatting (int chamberIdx)
+{
+    lastChamberTypeIdx = std::clamp (chamberIdx, 0, 4);
+    static constexpr std::array<float, 4> naturalRt60 { 1.9f, 3.8f, 5.6f, 3.4f };
+
+    if (lastChamberTypeIdx == 4)
+    {
+        chDecayLbl.setText ("DECAY (IR)", juce::dontSendNotification);
+        chDecaySlider.textFromValueFunction = [] (double val)
+        {
+            return juce::String (static_cast<int> (std::round (val * 100.0))) + "%";
+        };
+    }
+    else
+    {
+        const float maxSec = naturalRt60[static_cast<size_t> (lastChamberTypeIdx)];
+        const float minSec = maxSec * 0.15f;
+        chDecayLbl.setText ("DECAY (" + juce::String (minSec, 1) + "-" + juce::String (maxSec, 1) + "s)",
+                            juce::dontSendNotification);
+        chDecaySlider.textFromValueFunction = [maxSec] (double val)
+        {
+            const float sec = static_cast<float> (val) * maxSec;
+            return juce::String (sec, sec < 1.0f ? 2 : 1) + " s";
+        };
+    }
+    chDecaySlider.updateText();
 }
 
 void BenBocazStudioProEditor::openIRFileChooser()
@@ -4315,11 +4811,21 @@ void BenBocazStudioProEditor::layoutControls()
     vuMeter.setBounds       (812, 6,  312, 56);
     vuModeBtn.setBounds     (1134, 20, 94, 26);
 
-    presetLbl.setBounds     (32,  73, 58,  22);
-    presetBox.setBounds     (92,  73, 250, 22);
-    snapCenterBtn.setBounds (362, 73, 106, 22);
-    link34Btn.setBounds     (476, 73, 86,  22);
-    centerSelBtn.setBounds  (570, 73, 92,  22);
+    presetLbl.setBounds     (26,  73, 48,  22);
+    prevPresetBtn.setBounds (76,  73, 22,  22);
+    presetBox.setBounds     (100, 73, 216, 22);
+    nextPresetBtn.setBounds (318, 73, 22,  22);
+    presetMenuBtn.setBounds (344, 73, 44,  22);
+
+    abABtn.setBounds        (398, 73, 23,  22);
+    abBBtn.setBounds        (423, 73, 23,  22);
+    abCopyBtn.setBounds     (448, 73, 32,  22);
+    undoBtn.setBounds       (486, 73, 23,  22);
+    redoBtn.setBounds       (511, 73, 23,  22);
+
+    snapCenterBtn.setBounds (550, 73, 104, 22);
+    link34Btn.setBounds     (660, 73, 82,  22);
+    centerSelBtn.setBounds  (748, 73, 92,  22);
     hqModeBtn.setBounds     (896, 73, 132, 22);
     tipsBtn.setBounds       (1038, 73, 74,  22);
     expandStageBtn.setBounds(1120, 73, 110, 22);
@@ -4338,7 +4844,7 @@ void BenBocazStudioProEditor::layoutControls()
         &compOnBtn, &compLbl, &compBox, &compScLinkBtn, &compScFiltBtn,
         &compThreshLbl, &compThreshSlider, &compMixLbl, &compMixSlider,
         &parCompOnBtn, &parAmtLbl, &parAmtSlider, &parRouteLbl, &parRouteBox,
-        &outGainLbl, &outGainSlider
+        &outGainLbl, &outGainSlider, &monoCheckBtn, &ioLockBtn
     })
     {
         c->setVisible (showRacks);
@@ -4346,9 +4852,9 @@ void BenBocazStudioProEditor::layoutControls()
 
     if (stageExpanded)
     {
-        fanRevBtn.setBounds      (716,  113, 22,  20);
-        fanTargetBtn.setBounds   (742,  113, 52,  20);
-        fanControlPill.setBounds (798,  113, 124, 20);
+        fanControlPill.setBounds (718, 113, 122, 20);
+        fanTargetBtn.setBounds   (843, 113, 48,  20);
+        fanRevBtn.setBounds      (894, 113, 22,  20);
         roomDeMudBtn.setBounds  (928,  113, 80,  20);
         mainStereoBtn.setBounds (1016, 113, 114, 20);
         roomOnBtn.setBounds     (1138, 113, 86,  20);
@@ -4381,9 +4887,9 @@ void BenBocazStudioProEditor::layoutControls()
     driveLbl.setBounds    (166, 444, 92,  12); driveSlider.setBounds  (176, 458, 70, 82);
 
     // LIVE ROOM 3D STAGE (barra superior con FAN + 7 perillas limpias abajo con ROOM ATTACK)
-    fanRevBtn.setBounds      (430, 113, 22,  20);
-    fanTargetBtn.setBounds   (456, 113, 52,  20);
-    fanControlPill.setBounds (512, 113, 124, 20);
+    fanControlPill.setBounds (432, 113, 122, 20);
+    fanTargetBtn.setBounds   (557, 113, 48,  20);
+    fanRevBtn.setBounds      (608, 113, 22,  20);
     roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);
     roomOnBtn.setBounds     (850, 113, 86,  20);
@@ -4402,7 +4908,7 @@ void BenBocazStudioProEditor::layoutControls()
     loadIRBtn.setBounds    (972, 186, 114, 24); irNameLbl.setBounds  (1092, 186, 132, 24);
 
     chMixLbl.setBounds   (990,  238, 96, 13); chMixSlider.setBounds   (998,  253, 80, 88);
-    chDecayLbl.setBounds (1110, 238, 96, 13); chDecaySlider.setBounds (1118, 253, 80, 88);
+    chDecayLbl.setBounds (1102, 238, 112, 13); chDecaySlider.setBounds (1118, 253, 80, 88);
     chPreLbl.setBounds   (990,  384, 96, 13); chPreSlider.setBounds   (998,  399, 80, 88);
     chWidthLbl.setBounds (1110, 384, 96, 13); chWidthSlider.setBounds (1118, 399, 80, 88);
 
@@ -4431,5 +4937,7 @@ void BenBocazStudioProEditor::layoutControls()
     parAmtLbl.setBounds     (958, 624, 88,  12); parAmtSlider.setBounds (966, 637, 72, 78);
     parRouteLbl.setBounds   (934, 722, 136, 12); parRouteBox.setBounds  (934, 735, 136, 21);
 
-    outGainLbl.setBounds    (1124, 636, 88, 13); outGainSlider.setBounds (1130, 650, 76, 94);
+    outGainLbl.setBounds    (1124, 598, 88,  13); outGainSlider.setBounds (1130, 612, 76, 88);
+    monoCheckBtn.setBounds  (1114, 710, 108, 22);
+    ioLockBtn.setBounds     (1114, 738, 108, 22);
 }

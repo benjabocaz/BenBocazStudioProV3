@@ -180,14 +180,42 @@ private:
 };
 
 //==============================================================================
+// FanDirButton (Mini boton hardware de sentido de giro CW / CCW en flecha vector)
+//==============================================================================
+class FanDirButton : public juce::Button
+{
+public:
+    FanDirButton() : juce::Button ("FanDir")
+    {
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    }
+
+    void setFanState (bool rev, bool active)
+    {
+        if (reversed != rev || fanActive != active)
+        {
+            reversed  = rev;
+            fanActive = active;
+            repaint();
+        }
+    }
+
+    void paintButton (juce::Graphics& g, bool isMouseOverButton, bool isButtonDown) override;
+
+private:
+    bool reversed  = false;
+    bool fanActive = false;
+};
+
+//==============================================================================
 // CeilingFanOverlay (Ventilador de Techo en Proyeccion 3D Eliptica Real)
-// Vive en un rectangulo diminuto en la viga del techo (~148x48 px):
-// < 0.3% GPU cuando gira, 0% GPU en OFF o ventana cerrada; clic directo cicla!
+// - Sincronizado 1:1 con el motor DSP (frena, pausa e invierte en modo DRIFT!)
+// - Clic izq: cicla OFF -> SLOW -> MED -> FAST -> DRIFT | Clic der: invierte giro
 //==============================================================================
 class CeilingFanOverlay : public juce::Component, private juce::Timer
 {
 public:
-    explicit CeilingFanOverlay (juce::AudioProcessorValueTreeState& apvtsRef);
+    explicit CeilingFanOverlay (BenBocazStudioProProcessor& proc);
 
     void paint (juce::Graphics& g) override;
     void mouseDown (const juce::MouseEvent& e) override;
@@ -197,12 +225,17 @@ public:
 private:
     void timerCallback() override;
 
+    BenBocazStudioProProcessor& processor;
     juce::AudioProcessorValueTreeState& apvts;
     std::atomic<float>* pFanSpeed = nullptr;
+    std::atomic<float>* pFanReverse = nullptr;
     std::atomic<float>* pRoomOn = nullptr;
 
     float bladeAngle = 0.45f;
     float visualHz = 0.0f;
+    float idleDriftPhase = 0.0f;
+    std::uint32_t lastHeartbeat = 0;
+    int audioIdleTicks = 10;
     bool hovered = false;
 };
 
@@ -353,6 +386,7 @@ private:
     void updateHqModeButtonText();
     void updateFanButtonUI (int fanSpeedIdx);
     void updateFanTargetUI (int fanTargetIdx, int fanSpeedIdx);
+    void updateFanReverseUI (bool reversed, int fanSpeedIdx);
     void updateEqFreqLabelsForModel (int eqModelIdx);
     void updateMonitorBoxForSource (int sourceIdx);
     void updateModeVisuals (int modeIdx);
@@ -373,6 +407,7 @@ private:
     std::atomic<float>* pSource = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
+    std::atomic<float>* pFanReverse = nullptr;
     std::atomic<float>* pEqType = nullptr;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
@@ -385,6 +420,7 @@ private:
     int lastModeIdx = -1;
     int lastFanSpeedIdx = -1;
     int lastFanTargetIdx = -1;
+    int lastFanRevState = -1;
     int lastEqModelIdx = -1;
     int lastSourceForMonIdx = -1;
     bool lastHqBtnState = true;
@@ -405,6 +441,7 @@ private:
     juce::ToggleButton phaseAlignBtn { "PHASE SAFE" };
     juce::ToggleButton phaseInvBtn   { "POLARITY INV" };
     juce::ToggleButton vocalModBtn   { "VOCAL MIC MOD" };
+    FanDirButton       fanRevBtn;
     juce::TextButton   fanTargetBtn  { "ROOM" };
     juce::ToggleButton fanCycleBtn   { "FAN: OFF" };
     juce::ToggleButton roomDeMudBtn  { "DE-MUD" };

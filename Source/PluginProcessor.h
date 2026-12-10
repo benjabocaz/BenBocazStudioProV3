@@ -69,7 +69,7 @@ public:
 
     // Gestor de Presets y Packs (.shpreset en ~/Library/Audio/Presets/Ben Bocaz Audio/Shangrila Studios)
     static juce::File getPresetsRootFolder();
-    bool savePresetToFile (const juce::File& file) const;
+    bool savePresetToFile (const juce::File& file);
     bool loadPresetFromFile (const juce::File& file, bool keepIoGains);
 
     // undoManager DEBE declararse antes que apvts para orden de construccion/destruccion seguro
@@ -111,6 +111,7 @@ private:
     std::atomic<bool> hostPlayingAtomic { false };
     std::atomic<bool> monoCheckAtomic { false };
     std::atomic<std::uint32_t> stateRevision { 0 };
+    std::atomic<bool> needsFilterRefresh { false };
 
     std::array<juce::ValueTree, 2> abSlots;
     int  activeAbSlot = 0;

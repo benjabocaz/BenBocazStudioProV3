@@ -44,6 +44,8 @@ public:
     // Telemetria lock-free del ventilador de techo (velocidad real con signo e inercia DRIFT)
     float getFanVisualHz() const noexcept           { return acousticEngine.getFanVisualHz(); }
     std::uint32_t getFanHeartbeat() const noexcept  { return acousticEngine.getFanHeartbeat(); }
+    bool isHostPlaying() const noexcept             { return hostPlayingAtomic.load (std::memory_order_relaxed); }
+    std::uint32_t getStateRevision() const noexcept { return stateRevision.load (std::memory_order_relaxed); }
 
     // Mascara de 4 bits para Solo Multiple (bit 0 = mic 1 .. bit 3 = mic 4; 0 = sin solo)
     void setSoloMask (std::uint8_t mask) { soloMask.store (mask & 0x0Fu, std::memory_order_relaxed); }
@@ -83,6 +85,8 @@ private:
 
     std::atomic<float> outputVuDb { -60.0f };
     std::atomic<std::uint8_t> soloMask { 0 };
+    std::atomic<bool> hostPlayingAtomic { false };
+    std::atomic<std::uint32_t> stateRevision { 0 };
 
     // Punteros cacheados de APVTS (cero busquedas de strings en el hilo de audio)
     std::atomic<float>* pMode = nullptr;

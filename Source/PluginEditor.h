@@ -28,18 +28,29 @@ struct SharedStudioAssets
     const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
     const juce::Image& getOrCreateStageRoomBg (int roomIdx, int wallsLive, int width, int height);
 
+    // Carga bajo demanda (Lazy Loading): decodifica cada fuente/sala solo cuando se usa (~70% menos RAM UI!)
+    const juce::Image& getSourceImage (int idx);
+    const juce::Image& getFrfrGuitarImage();
+    const juce::Image& getFrfrBassImage();
+    const juce::Image& getLineDirectImage();
+
     juce::Image chassisImage;
     juce::Image logoImage;
     juce::Image neonTitleImg;
-    juce::Image shangriLaImg, canyonImg, volcanoOpenImg, volcanoClosedImg;
-    std::array<juce::Image, 7> sourceImgs;
-    juce::Image frfrGuitarImg;
-    juce::Image frfrBassImg;
-    juce::Image lineDirectImg;
     std::array<juce::Image, 4> micImgs;
     std::array<juce::Image, 2> farMicImgs;
 
 private:
+    const juce::Image& getOrLoadRoomRaw (int visualSlot);
+    static juce::Image loadBinaryResourceImage (int resIdx);
+
+    std::array<int, 4> roomResIdx { -1, -1, -1, -1 }; // 0: Shangri-La, 1: Canyon, 2: Volcano Closed, 3: Volcano Open
+    std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
+    int frfrGuitarResIdx = -1, frfrBassResIdx = -1, lineDirectResIdx = -1;
+
+    std::array<juce::Image, 4> roomRawCache;
+    std::array<juce::Image, 7> sourceImgs;
+    juce::Image frfrGuitarImg, frfrBassImg, lineDirectImg;
     std::map<std::pair<int, int>, juce::Image> knobCapCache;
 
     juce::Image vuFaceOut, vuFaceGr;

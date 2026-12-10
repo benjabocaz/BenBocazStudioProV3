@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ShangrilaStudios VERSION 2.13.0)
+project(ShangrilaStudios VERSION 2.13.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,7 +45,7 @@ file(GLOB PLUGIN_ASSETS CONFIGURE_DEPENDS
 
 if(PLUGIN_ASSETS)
     list(LENGTH PLUGIN_ASSETS ASSET_COUNT)
-    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRILA STUDIOS v2.13.0) ===")
+    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRILA STUDIOS v2.13.1) ===")
     foreach(asset ${PLUGIN_ASSETS})
         message(STATUS "  -> Asset: ${asset}")
     endforeach()

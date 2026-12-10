@@ -28,6 +28,7 @@ BenBocazStudioProProcessor::BenBocazStudioProProcessor()
     pFanSpeed        = apvts.getRawParameterValue ("fanSpeed");
     pFanTarget       = apvts.getRawParameterValue ("fanTarget");
     pFanReverse      = apvts.getRawParameterValue ("fanReverse");
+    pFanDepth        = apvts.getRawParameterValue ("fanDepth");
 
     pSource          = apvts.getRawParameterValue ("source");
     pMonitorType     = apvts.getRawParameterValue ("monitorType");
@@ -115,6 +116,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout BenBocazStudioProProcessor::
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "fanTarget", "Ceiling Fan Target", juce::StringArray { "ROOM", "MAIN", "ALL" }, 0));
     p.push_back (std::make_unique<juce::AudioParameterBool> ("fanReverse", "Ceiling Fan Reverse", false));
+    p.push_back (std::make_unique<juce::AudioParameterFloat> ("fanDepth", "Ceiling Fan Depth", 0.0f, 1.0f, 0.50f));
 
     p.push_back (std::make_unique<juce::AudioParameterChoice> (
         "source", "Source", juce::StringArray {
@@ -351,6 +353,7 @@ void BenBocazStudioProProcessor::processRoomStage (juce::AudioBuffer<float>& buf
     cfg.fanSpeed          = static_cast<int> (loadParam (pFanSpeed));
     cfg.fanTarget         = static_cast<int> (loadParam (pFanTarget));
     cfg.fanReverse        = loadParam (pFanReverse) >= 0.5f;
+    cfg.fanDepth          = loadParam (pFanDepth);
     cfg.roomParallelCrush = parOn && (parRoute == 1);
     cfg.mainParallelCrush = parOn && (parRoute == 3);
     cfg.roomParallelAmt   = loadParam (pParCompAmt);

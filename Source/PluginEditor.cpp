@@ -1413,6 +1413,185 @@ void FanDirButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
 }
 
 //==============================================================================
+// FanControlPill (Cuadro unificado: [• FAN: SLOW | 50%] con Depth arrastrable)
+//==============================================================================
+FanControlPill::FanControlPill (juce::AudioProcessorValueTreeState& apvtsRef)
+    : apvts (apvtsRef)
+{
+    if (auto* p = apvts.getParameter ("fanDepth"))
+    {
+        depthAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float v)
+        {
+            fanDepth = std::clamp (v, 0.0f, 1.0f);
+            repaint();
+        });
+        depthAtt->sendInitialUpdate();
+    }
+}
+
+void FanControlPill::setSpeedIndex (int idx)
+{
+    const int clamped = std::clamp (idx, 0, 4);
+    if (speedIdx != clamped)
+    {
+        speedIdx = clamped;
+        repaint();
+    }
+}
+
+void FanControlPill::paint (juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat().reduced (0.5f);
+    const bool isOn = (speedIdx > 0);
+    const float splitX = getSplitX();
+
+    // 1. Fondo y borde unificado (identico al estilo ToggleButton de Shangrila Studios)
+    g.setColour (isOn ? juce::Colour (0xff3b2b18) : (hoverZone == 1 ? juce::Colour (0xff29221c) : juce::Colour (0xff171310)));
+    g.fillRoundedRectangle (area, 4.0f);
+
+    // 2. Zona derecha integrada: medidor horizontal de FAN DEPTH (0..100%) dentro del mismo marco
+    auto depthZone = area.withLeft (splitX).reduced (1.0f, 1.0f);
+    g.saveState();
+    {
+        juce::Path rightClip;
+        rightClip.addRoundedRectangle (area.reduced (0.8f), 3.4f);
+        g.reduceClipRegion (rightClip);
+
+        g.setColour (juce::Colour (0xff140f0b).withAlpha (isOn ? 0.62f : 0.45f));
+        g.fillRect (depthZone);
+
+        const float fillW = depthZone.getWidth() * std::clamp (fanDepth, 0.0f, 1.0f);
+        if (fillW > 0.5f)
+        {
+            const juce::Colour fillCol = isOn
+                ? ((hoverZone == 2 || isDraggingDepth) ? juce::Colour (0xffe8ab4c).withAlpha (0.48f) : juce::Colour (0xffe8ab4c).withAlpha (0.32f))
+                : juce::Colour (0xff786248).withAlpha (0.22f);
+            g.setColour (fillCol);
+            g.fillRect (depthZone.withWidth (fillW));
+
+            // Linea brillante inferior de nivel
+            g.setColour (isOn ? juce::Colour (0xffffc866) : juce::Colour (0xff8a765e));
+            g.fillRect (depthZone.getX(), depthZone.getBottom() - 2.0f, fillW, 2.0f);
+        }
+    }
+    g.restoreState();
+
+    // Separador vertical fino interior
+    g.setColour (isOn ? juce::Colour (0xffe8ab4c).withAlpha (0.48f) : juce::Colour (0xff544535).withAlpha (0.65f));
+    g.drawVerticalLine (static_cast<int> (std::round (splitX)), area.getY() + 2.0f, area.getBottom() - 2.0f);
+
+    // 3. LED ambar y etiqueta de estado a la izquierda
+    const float ledR = 3.5f;
+    const float ledX = area.getX() + 8.5f;
+    const float ledY = area.getCentreY();
+    if (isOn)
+    {
+        g.setColour (juce::Colour (0xffffb84d).withAlpha (0.35f));
+        g.fillEllipse (ledX - ledR * 1.8f, ledY - ledR * 1.8f, ledR * 3.6f, ledR * 3.6f);
+        g.setColour (juce::Colour (0xffffc866));
+    }
+    else
+    {
+        g.setColour (juce::Colour (0xff3d332a));
+    }
+    g.fillEllipse (ledX - ledR, ledY - ledR, ledR * 2.0f, ledR * 2.0f);
+
+    static constexpr std::array<const char*, 5> labels { "FAN: OFF", "FAN: SLOW", "FAN: MED", "FAN: FAST", "FAN: DRIFT" };
+    g.setColour (isOn ? juce::Colour (0xfffaf0dc) : juce::Colour (0xff9c8e7d));
+    g.setFont (juce::Font (juce::FontOptions (8.7f).withStyle ("Bold")));
+    g.drawText (labels[static_cast<size_t> (std::clamp (speedIdx, 0, 4))],
+                juce::Rectangle<float> (area.getX() + 15.0f, area.getY(), splitX - (area.getX() + 16.0f), area.getHeight()),
+                juce::Justification::centredLeft);
+
+    // 4. Porcentaje de intensidad a la derecha
+    const int pct = std::clamp (static_cast<int> (std::round (fanDepth * 100.0f)), 0, 100);
+    g.setColour (isOn ? ((hoverZone == 2 || isDraggingDepth) ? juce::Colour (0xfffff5df) : juce::Colour (0xfff5dfb4))
+                      : juce::Colour (0xff8a7d6d));
+    g.setFont (juce::Font (juce::FontOptions (8.3f).withStyle ("Bold")));
+    g.drawText (juce::String (pct) + "%", depthZone, juce::Justification::centred);
+
+    // 5. Borde exterior completo envolviendo ambos controles
+    g.setColour (isOn ? juce::Colour (0xffe8ab4c) : (hoverZone != 0 ? juce::Colour (0xff786248) : juce::Colour (0xff544535)));
+    g.drawRoundedRectangle (area, 4.0f, isOn ? 1.4f : 1.0f);
+}
+
+void FanControlPill::mouseMove (const juce::MouseEvent& e)
+{
+    const int nextZone = (e.position.x >= getSplitX()) ? 2 : 1;
+    if (nextZone != hoverZone)
+    {
+        hoverZone = nextZone;
+        setMouseCursor (hoverZone == 2 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::PointingHandCursor);
+        repaint();
+    }
+}
+
+void FanControlPill::mouseExit (const juce::MouseEvent&)
+{
+    hoverZone = 0;
+    if (! isDraggingDepth)
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+void FanControlPill::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.position.x >= getSplitX())
+    {
+        if (! depthAtt) return;
+        isDraggingDepth = true;
+        dragStartDepth  = fanDepth;
+        dragStartX      = e.position.x;
+        dragStartY      = e.position.y;
+        depthAtt->beginGesture();
+        repaint();
+        return;
+    }
+
+    // Clic en zona izquierda: cicla OFF -> SLOW -> MED -> FAST -> DRIFT
+    if (auto* fanParam = apvts.getParameter ("fanSpeed"))
+    {
+        const int next = (speedIdx + 1) % 5;
+        fanParam->beginChangeGesture();
+        fanParam->setValueNotifyingHost (fanParam->convertTo0to1 (static_cast<float> (next)));
+        fanParam->endChangeGesture();
+        setSpeedIndex (next);
+    }
+}
+
+void FanControlPill::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! isDraggingDepth || ! depthAtt) return;
+    const float sens = e.mods.isShiftDown() ? 320.0f : 140.0f;
+    const float delta = ((dragStartY - e.position.y) + (e.position.x - dragStartX) * 0.65f) / sens;
+    depthAtt->setValueAsPartOfGesture (std::clamp (dragStartDepth + delta, 0.0f, 1.0f));
+}
+
+void FanControlPill::mouseUp (const juce::MouseEvent& e)
+{
+    if (isDraggingDepth && depthAtt)
+        depthAtt->endGesture();
+    isDraggingDepth = false;
+    mouseMove (e);
+}
+
+void FanControlPill::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.position.x >= getSplitX() && depthAtt)
+        depthAtt->setValueAsCompleteGesture (0.50f);
+}
+
+void FanControlPill::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    if (std::abs (wheel.deltaY) < 1e-4f) return;
+    if (e.position.x >= getSplitX() && depthAtt)
+    {
+        const float step = (wheel.deltaY > 0.0f) ? 0.05f : -0.05f;
+        depthAtt->setValueAsCompleteGesture (std::clamp (fanDepth + step, 0.0f, 1.0f));
+    }
+}
+
+//==============================================================================
 // CeilingFanOverlay (Proyeccion 3D eliptica sincronizada 1:1 con DRIFT y CW/CCW)
 //==============================================================================
 CeilingFanOverlay::CeilingFanOverlay (BenBocazStudioProProcessor& proc)
@@ -2583,6 +2762,7 @@ void Studio4MicStagePad::updateStandFromBasePoint (int idx, juce::Point<float> t
 //==============================================================================
 BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p), vuMeter (p), roomPad (p),
+      fanControlPill (p.apvts),
       eqHpfKnob      (p.apvts),
       eqLowDualKnob  (p.apvts, "LOW",  "Hz", "eqLow",  "eqLowFreq",  { "35", "60", "110", "220", "300" }),
       eqMidDualKnob  (p.apvts, "MID",  "Hz", "eqMid",  "eqMidFreq",  { "360", "700", "1.6k", "3.2k", "4.8k" }),
@@ -2751,20 +2931,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     };
     addAndMakeVisible (fanTargetBtn);
 
-    fanCycleBtn.setClickingTogglesState (false);
-    fanCycleBtn.onClick = [this]
-    {
-        if (auto* fanParam = audioProcessor.apvts.getParameter ("fanSpeed"))
-        {
-            const int cur  = pFanSpeed != nullptr ? static_cast<int> (pFanSpeed->load (std::memory_order_relaxed)) : 0;
-            const int next = (cur + 1) % 5;
-            fanParam->beginChangeGesture();
-            fanParam->setValueNotifyingHost (fanParam->convertTo0to1 (static_cast<float> (next)));
-            fanParam->endChangeGesture();
-            updateFanButtonUI (next);
-        }
-    };
-    addAndMakeVisible (fanCycleBtn);
+    addAndMakeVisible (fanControlPill);
     addAndMakeVisible (roomDeMudBtn);
     addAndMakeVisible (mainStereoBtn);
     addAndMakeVisible (roomOnBtn);
@@ -3052,9 +3219,7 @@ void BenBocazStudioProEditor::updateHqModeButtonText()
 void BenBocazStudioProEditor::updateFanButtonUI (int fanSpeedIdx)
 {
     lastFanSpeedIdx = std::clamp (fanSpeedIdx, 0, 4);
-    static constexpr std::array<const char*, 5> labels { "FAN: OFF", "FAN: SLOW", "FAN: MED", "FAN: FAST", "FAN: DRIFT" };
-    fanCycleBtn.setButtonText (labels[static_cast<size_t> (lastFanSpeedIdx)]);
-    fanCycleBtn.setToggleState (lastFanSpeedIdx > 0, juce::dontSendNotification);
+    fanControlPill.setSpeedIndex (lastFanSpeedIdx);
     const int  tgt = pFanTarget  != nullptr ? static_cast<int> (pFanTarget->load (std::memory_order_relaxed)) : 0;
     const bool rev = pFanReverse != nullptr && pFanReverse->load (std::memory_order_relaxed) >= 0.5f;
     updateFanTargetUI  (tgt, lastFanSpeedIdx);
@@ -3205,6 +3370,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     setParam ("fanSpeed", 0.0f);
     setParam ("fanTarget", 0.0f);
     setParam ("fanReverse", 0.0f);
+    setParam ("fanDepth", 0.50f);
     setParam ("roomAttack", 0.0f);
     setParam ("mode", 1.0f);
     setParam ("chainOrder", 0.0f);
@@ -3342,7 +3508,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 9: // 10. Synth - Pad Ceiling Fan Swirl (Slow)
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("fanSpeed", 4.0f); setParam ("roomAttack", 0.48f); // FAN: DRIFT setParam ("pairSpread", 1.30f); setParam ("roomAirTail", 0.64f);
+            setParam ("fanSpeed", 4.0f); setParam ("fanDepth", 0.65f); setParam ("roomAttack", 0.48f); setParam ("pairSpread", 1.30f); setParam ("roomAirTail", 0.64f);
             setMics (0.0f, 0.28f, 0.84f, 0.0f, 0.58f, 0.52f, -0.82f, 0.84f, 0.44f, 0.82f, 0.84f, 0.44f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f);
@@ -3352,7 +3518,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 10: // 11. Synth/Keys - Rhodes Leslie Fan (Fast, Free Delay Swirl)
             setParam ("source", 2.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 3.0f); setParam ("fanTarget", 2.0f); setParam ("pairSpread", 1.34f); setParam ("roomAirTail", 0.46f);
+            setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 3.0f); setParam ("fanTarget", 2.0f); setParam ("fanDepth", 0.85f); setParam ("pairSpread", 1.34f); setParam ("roomAirTail", 0.46f);
             setMics (0.0f, 0.22f, 0.76f, 0.0f, 0.48f, 0.64f, -0.74f, 0.72f, 0.46f, 0.74f, 0.72f, 0.46f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.16f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.30f);
@@ -3372,7 +3538,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 12: // 13. Synth - Distance Phaser / Comb Room
             setParam ("source", 2.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("fanDepth", 0.70f);
             setMics (0.0f, 0.12f, 0.86f, 0.14f, 0.22f, 0.68f, -0.45f, 0.28f, 0.36f, 0.45f, 0.34f, 0.36f);
             setParam ("chamberOn", 0.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
@@ -3402,7 +3568,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 15: // 16. Piano - Creative Fan Swirl Chamber (Volcano + Bloom)
             setParam ("source", 2.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f); setParam ("mainStereo", 1.0f);
-            setParam ("fanSpeed", 4.0f); setParam ("fanReverse", 1.0f); setParam ("roomAttack", 0.62f); // FAN: DRIFT CCW setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.70f);
+            setParam ("fanSpeed", 4.0f); setParam ("fanReverse", 1.0f); setParam ("fanDepth", 0.60f); setParam ("roomAttack", 0.62f); setParam ("pairSpread", 1.28f); setParam ("roomAirTail", 0.70f);
             setMics (0.0f, 0.26f, 0.88f, 0.0f, 0.62f, 0.50f, -0.86f, 0.88f, 0.48f, 0.86f, 0.88f, 0.48f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
@@ -3514,7 +3680,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 27: // 28. Guitar - Out-of-Phase Indie / Funk (Polarity Inv + Fan)
             setParam ("chainOrder", 2.0f); setParam ("source", 4.0f); setParam ("room", 1.0f); setParam ("walls", 1.0f);
-            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 1.0f); setParam ("roomDeMud", 1.0f);
+            setParam ("phaseAlign", 0.0f); setParam ("phaseInvert", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 1.0f); setParam ("fanDepth", 0.65f); setParam ("roomDeMud", 1.0f);
             setMics (0.0f, 0.10f, 0.90f, -0.18f, 0.22f, 0.62f, -0.68f, 0.42f, 0.34f, 0.68f, 0.48f, 0.34f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.18f);
             setParam ("eqHpf", 110.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 2.0f);
@@ -3533,7 +3699,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 29: // 30. Guitar Stereo - Shoegaze Fan Bloom (Room Attack + Fan MED)
             setParam ("chainOrder", 2.0f); setParam ("source", 5.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("roomAttack", 0.65f);
+            setParam ("mainStereo", 1.0f); setParam ("roomDeMud", 1.0f); setParam ("fanSpeed", 2.0f); setParam ("fanDepth", 0.55f); setParam ("roomAttack", 0.65f);
             setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.64f);
             setMics (0.0f, 0.24f, 0.88f, 0.0f, 0.56f, 0.48f, -0.82f, 0.86f, 0.44f, 0.82f, 0.86f, 0.44f);
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
@@ -3606,7 +3772,7 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
         case 36: // 37. Creative - Psych Fan Drum Room (Volcano + Fan MED)
             setParam ("chainOrder", 2.0f); setParam ("source", 1.0f); setParam ("room", 2.0f); setParam ("walls", 1.0f);
-            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 2.0f); setParam ("fanReverse", 1.0f); setParam ("roomAttack", 0.25f);
+            setParam ("mainStereo", 1.0f); setParam ("phaseAlign", 0.0f); setParam ("fanSpeed", 2.0f); setParam ("fanTarget", 2.0f); setParam ("fanReverse", 1.0f); setParam ("fanDepth", 0.75f); setParam ("roomAttack", 0.25f);
             setParam ("pairSpread", 1.32f); setParam ("roomAirTail", 0.58f);
             setMics (0.0f, 0.18f, 0.90f, 0.0f, 0.54f, 0.58f, -0.80f, 0.84f, 0.48f, 0.80f, 0.84f, 0.48f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.28f);
@@ -3771,9 +3937,9 @@ void BenBocazStudioProEditor::resized()
 
     if (stageExpanded)
     {
-        fanRevBtn.setBounds     (724,  113, 24,  20);
-        fanTargetBtn.setBounds  (752,  113, 60,  20);
-        fanCycleBtn.setBounds   (816,  113, 104, 20);
+        fanRevBtn.setBounds      (716,  113, 22,  20);
+        fanTargetBtn.setBounds   (742,  113, 52,  20);
+        fanControlPill.setBounds (798,  113, 124, 20);
         roomDeMudBtn.setBounds  (928,  113, 80,  20);
         mainStereoBtn.setBounds (1016, 113, 114, 20);
         roomOnBtn.setBounds     (1138, 113, 86,  20);
@@ -3806,9 +3972,9 @@ void BenBocazStudioProEditor::resized()
     driveLbl.setBounds    (166, 444, 92,  12); driveSlider.setBounds  (176, 458, 70, 82);
 
     // LIVE ROOM 3D STAGE (barra superior con FAN + 7 perillas limpias abajo con ROOM ATTACK)
-    fanRevBtn.setBounds     (438, 113, 24,  20);
-    fanTargetBtn.setBounds  (466, 113, 60,  20);
-    fanCycleBtn.setBounds   (530, 113, 104, 20);
+    fanRevBtn.setBounds      (430, 113, 22,  20);
+    fanTargetBtn.setBounds   (456, 113, 52,  20);
+    fanControlPill.setBounds (512, 113, 124, 20);
     roomDeMudBtn.setBounds  (640, 113, 80,  20);
     mainStereoBtn.setBounds (728, 113, 114, 20);
     roomOnBtn.setBounds     (850, 113, 86,  20);

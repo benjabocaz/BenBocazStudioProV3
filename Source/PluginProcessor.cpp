@@ -533,6 +533,12 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     const bool fanShouldRun = hostTransportRunning || (! isSleeping);
     hostPlayingAtomic.store (fanShouldRun, std::memory_order_relaxed);
 
+    if (needsFilterRefresh.load (std::memory_order_acquire))
+    {
+        isSleeping = false;
+        silentSamplesCount = 0;
+    }
+
     if (maxInAbs <= 1.0e-5f && isSleeping)
     {
         buffer.clear();
@@ -549,7 +555,8 @@ void BenBocazStudioProProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     if (smoothedInGain.isSmoothing() || std::abs (targetInGain - 1.0f) > 1.0e-5f)
         smoothedInGain.applyGain (buffer, numSamples);
 
-    updateFiltersAndChain (false);
+    const bool forceRefresh = needsFilterRefresh.exchange (false, std::memory_order_acq_rel);
+    updateFiltersAndChain (forceRefresh);
 
     const bool vocalModOn = loadParam (pVocalModOn) >= 0.5f;
     const float vocalIn   = loadParam (pVocalInGain);
@@ -748,7 +755,7 @@ void BenBocazStudioProProcessor::setStateInformation (const void* data, int size
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
-        updateFiltersAndChain (true);
+        needsFilterRefresh.store (true, std::memory_order_release);
     }
 }
 
@@ -760,7 +767,7 @@ void BenBocazStudioProProcessor::performUndo()
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
-        updateFiltersAndChain (true);
+        needsFilterRefresh.store (true, std::memory_order_release);
     }
 }
 
@@ -771,7 +778,7 @@ void BenBocazStudioProProcessor::performRedo()
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
-        updateFiltersAndChain (true);
+        needsFilterRefresh.store (true, std::memory_order_release);
     }
 }
 
@@ -805,7 +812,7 @@ void BenBocazStudioProProcessor::selectAbSlot (int slotIdx)
         silentSamplesCount = 0;
         isSleeping = false;
         stateRevision.fetch_add (1, std::memory_order_relaxed);
-        updateFiltersAndChain (true);
+        needsFilterRefresh.store (true, std::memory_order_release);
     }
 }
 
@@ -833,7 +840,7 @@ juce::File BenBocazStudioProProcessor::getPresetsRootFolder()
     return root;
 }
 
-bool BenBocazStudioProProcessor::savePresetToFile (const juce::File& file) const
+bool BenBocazStudioProProcessor::savePresetToFile (const juce::File& file)
 {
     auto state = apvts.copyState();
     state.removeProperty ("uiScale", nullptr);
@@ -896,7 +903,7 @@ bool BenBocazStudioProProcessor::loadPresetFromFile (const juce::File& file, boo
     silentSamplesCount = 0;
     isSleeping = false;
     stateRevision.fetch_add (1, std::memory_order_relaxed);
-    updateFiltersAndChain (true);
+    needsFilterRefresh.store (true, std::memory_order_release);
     return true;
 }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ShangrilaStudios VERSION 2.11.5)
+project(ShangriLiveStudio VERSION 2.3.4)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(ShangrilaStudios
+juce_add_plugin(ShangriLiveStudio
     COMPANY_NAME "Ben Bocaz Audio"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -21,15 +21,15 @@ juce_add_plugin(ShangrilaStudios
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE Bbau
-    PLUGIN_CODE ShSt
+    PLUGIN_CODE ShLv
     FORMATS AU
-    PRODUCT_NAME "Shangrila Studios"
+    PRODUCT_NAME "Shangri-Live Studio"
 )
 
-target_sources(ShangrilaStudios
+target_sources(ShangriLiveStudio
     PRIVATE
         Source/DSP/AnalogModules.h
-        Source/DSP/VocalMicModeler.h
+        Source/DSP/LiveConcertFX.h
         Source/DSP/AcousticEngine.h
         Source/PluginProcessor.h
         Source/PluginProcessor.cpp
@@ -45,32 +45,32 @@ file(GLOB PLUGIN_ASSETS CONFIGURE_DEPENDS
 
 if(PLUGIN_ASSETS)
     list(LENGTH PLUGIN_ASSETS ASSET_COUNT)
-    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRILA STUDIOS v2.11.5) ===")
+    message(STATUS "=== INCRUSTANDO ${ASSET_COUNT} ASSETS EN BINARYDATA (SHANGRI-LIVE v2.3.4) ===")
     foreach(asset ${PLUGIN_ASSETS})
         message(STATUS "  -> Asset: ${asset}")
     endforeach()
 
-    juce_add_binary_data(ShangrilaAssets SOURCES ${PLUGIN_ASSETS})
-    set_target_properties(ShangrilaAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
-    target_link_libraries(ShangrilaStudios PRIVATE ShangrilaAssets)
-    target_compile_definitions(ShangrilaStudios PRIVATE HAS_CUSTOM_ASSETS=1)
+    juce_add_binary_data(ShangriLiveAssets SOURCES ${PLUGIN_ASSETS})
+    set_target_properties(ShangriLiveAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+    target_link_libraries(ShangriLiveStudio PRIVATE ShangriLiveAssets)
+    target_compile_definitions(ShangriLiveStudio PRIVATE HAS_CUSTOM_ASSETS=1)
 else()
     message(WARNING "No se encontraron archivos de imagen (.jpg/.jpeg/.png) en Assets/. Se usaran los graficos de respaldo.")
 endif()
 
-target_compile_definitions(ShangrilaStudios
+target_compile_definitions(ShangriLiveStudio
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=0
 )
 
-target_compile_options(ShangrilaStudios
+target_compile_options(ShangriLiveStudio
     PRIVATE
         $<$<CXX_COMPILER_ID:AppleClang,Clang,GNU>:-fno-math-errno -fno-trapping-math -ffp-contract=fast>
 )
 
-target_link_libraries(ShangrilaStudios
+target_link_libraries(ShangriLiveStudio
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_formats

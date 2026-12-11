@@ -1238,7 +1238,7 @@ void AnalogHpfKnob::paint (juce::Graphics& g)
     const float cx = b.getCentreX();
     const float cy = b.getCentreY() + 2.0f;
     const bool compact = (getWidth() < 105);
-    const float outerR = compact ? 22.0f : 32.0f;
+    const float outerR = compact ? 19.5f : 32.0f;
 
     // Serigrafia analogica grabada directo sobre el chasis
     struct Mark { float hz; const char* lbl; };
@@ -1250,21 +1250,22 @@ void AnalogHpfKnob::paint (juce::Graphics& g)
         { 300.0f, "300" }
     }};
 
-    g.setFont (juce::Font (juce::FontOptions (8.2f).withStyle ("Bold")));
+    g.setFont (juce::Font (juce::FontOptions (compact ? 7.2f : 8.2f).withStyle ("Bold")));
     for (const auto& m : marks)
     {
         const float a = valueToAngle (m.hz);
         const float sn = std::sin (a), cs = -std::cos (a);
         const bool active = (std::abs (currentHz - m.hz) < 12.0f);
 
+        const float dotOff = compact ? 4.5f : 6.5f;
         g.setColour (active ? juce::Colour (0xfff4c370) : juce::Colour (0xff9e8d74));
-        g.fillEllipse (cx + sn * (outerR + 6.5f) - 1.5f, cy + cs * (outerR + 6.5f) - 1.5f, 3.0f, 3.0f);
+        g.fillEllipse (cx + sn * (outerR + dotOff) - 1.4f, cy + cs * (outerR + dotOff) - 1.4f, 2.8f, 2.8f);
 
-        const float lblOff = compact ? 13.5f : 18.5f;
-        const float lx = cx + sn * (outerR + lblOff);
-        const float ly = cy + cs * (outerR + (compact ? 12.5f : 16.5f));
+        const float lblOff = compact ? 12.5f : 18.5f;
+        const float lx = std::clamp (cx + sn * (outerR + lblOff), 11.0f, static_cast<float> (getWidth()) - 11.0f);
+        const float ly = cy + cs * (outerR + (compact ? 11.5f : 16.5f));
         g.setColour (active ? juce::Colour (0xfffaf0dc) : juce::Colour (0xffc9b89e));
-        g.drawText (m.lbl, juce::Rectangle<float> (lx - 14.0f, ly - 6.0f, 28.0f, 12.0f), juce::Justification::centred);
+        g.drawText (m.lbl, juce::Rectangle<float> (lx - 12.0f, ly - 5.5f, 24.0f, 11.0f), juce::Justification::centred);
     }
 
     // Aro exterior metalico oscuro tipo Neve
@@ -1278,7 +1279,7 @@ void AnalogHpfKnob::paint (juce::Graphics& g)
     g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, isHovered ? 1.4f : 1.0f);
 
     // Tapa central de bronce torneado 2x
-    const int capDiam = compact ? 34 : 50;
+    const int capDiam = compact ? 30 : 50;
     const auto& capImg = assets->getOrCreateKnobCapCache (capDiam, StudioKnobStyle::EqInnerBrass);
     const float drawSz = static_cast<float> (capDiam) + 12.0f;
     g.drawImage (capImg, juce::Rectangle<float> (cx - drawSz * 0.5f, cy - drawSz * 0.5f, drawSz, drawSz),
@@ -1418,8 +1419,8 @@ juce::Point<float> DualConcentricEqKnob::getDialCentre() const noexcept
     return { b.getCentreX(), b.getCentreY() + 2.0f };
 }
 
-float DualConcentricEqKnob::getOuterRadius() const noexcept { return getWidth() < 105 ? 23.0f : 34.0f; }
-float DualConcentricEqKnob::getInnerRadius() const noexcept { return getWidth() < 105 ? 14.5f : 21.5f; }
+float DualConcentricEqKnob::getOuterRadius() const noexcept { return getWidth() < 105 ? 20.5f : 34.0f; }
+float DualConcentricEqKnob::getInnerRadius() const noexcept { return getWidth() < 105 ? 13.0f : 21.5f; }
 
 float DualConcentricEqKnob::freqIndexToAngle (int idx) const noexcept
 {
@@ -1459,22 +1460,23 @@ void DualConcentricEqKnob::paint (juce::Graphics& g)
     const float innerR = getInnerRadius();
 
     // 1. Marcas de frecuencia serigrafiadas directo sobre el chasis
-    g.setFont (juce::Font (juce::FontOptions (8.2f).withStyle ("Bold")));
+    const bool compact = (getWidth() < 105);
+    g.setFont (juce::Font (juce::FontOptions (compact ? 7.1f : 8.2f).withStyle ("Bold")));
     for (int i = 0; i < freqLabels.size(); ++i)
     {
         const float a = freqIndexToAngle (i);
         const float sn = std::sin (a), cs = -std::cos (a);
         const bool isSel = (i == freqIdx);
 
+        const float dotOff = compact ? 4.2f : 6.0f;
         g.setColour (isSel ? juce::Colour (0xffffc966) : juce::Colour (0xff8a7a64));
-        const float dotR = isSel ? 2.1f : 1.4f;
-        g.fillEllipse (c.x + sn * (outerR + 6.0f) - dotR, c.y + cs * (outerR + 6.0f) - dotR, dotR * 2.0f, dotR * 2.0f);
+        const float dotR = isSel ? (compact ? 1.7f : 2.1f) : 1.3f;
+        g.fillEllipse (c.x + sn * (outerR + dotOff) - dotR, c.y + cs * (outerR + dotOff) - dotR, dotR * 2.0f, dotR * 2.0f);
 
-        const bool compact = (getWidth() < 105);
-        const float lx = c.x + sn * (outerR + (compact ? 13.0f : 18.0f));
+        const float lx = std::clamp (c.x + sn * (outerR + (compact ? 12.5f : 18.0f)), 12.0f, static_cast<float> (getWidth()) - 12.0f);
         const float ly = c.y + cs * (outerR + (compact ? 11.5f : 15.5f));
         g.setColour (isSel ? juce::Colour (0xfffff4dc) : juce::Colour (0xffc2b197));
-        g.drawText (freqLabels[i], juce::Rectangle<float> (lx - 15.0f, ly - 6.0f, 30.0f, 12.0f), juce::Justification::centred);
+        g.drawText (freqLabels[i], juce::Rectangle<float> (lx - 13.0f, ly - 5.5f, 26.0f, 11.0f), juce::Justification::centred);
     }
 
     // 2. Anillo exterior estriado (Selector de Frecuencia de pasos fijos estilo Neve 1073)
@@ -1549,13 +1551,17 @@ void DualConcentricEqKnob::paint (juce::Graphics& g)
     g.setColour (std::abs (gainDb) < 0.05f ? juce::Colour (0xfffdf3df) : juce::Colour (0xffffd67a));
     g.fillPath (gTip);
 
-    // 4. Lectura compacta inferior (ej. "+1.8 dB | 1.6k")
+    // 4. Lectura compacta inferior (adaptada a Studio y Rack)
     const juce::String signStr = (gainDb > 0.04f ? "+" : "");
     const juce::String freqTxt = (freqIdx >= 0 && freqIdx < freqLabels.size()) ? freqLabels[freqIdx] : "";
-    const juce::String freqDisp = freqTxt.contains ("k") ? (freqTxt.replace ("k", " kHz")) : (freqTxt + " " + unitLabel);
-    const juce::String readout = signStr + juce::String (gainDb, 1) + " dB  |  " + freqDisp;
+    const juce::String freqDisp = compact
+        ? freqTxt
+        : (freqTxt.contains ("k") ? (freqTxt.replace ("k", " kHz")) : (freqTxt + " " + unitLabel));
+    const juce::String readout = compact
+        ? (signStr + juce::String (gainDb, 1) + "dB | " + freqDisp)
+        : (signStr + juce::String (gainDb, 1) + " dB  |  " + freqDisp);
     g.setColour (juce::Colour (0xffe0d1b8));
-    g.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
+    g.setFont (juce::Font (juce::FontOptions (compact ? 8.0f : 8.8f).withStyle ("Bold")));
     g.drawText (readout, readoutArea, juce::Justification::centred);
 }
 
@@ -5172,6 +5178,8 @@ void BenBocazStudioProEditor::layoutControls()
     const bool isRack   = (viewMode == EditorViewMode::Rack);
     const bool isStage  = (viewMode == EditorViewMode::Stage);
     const bool isStudio = (viewMode == EditorViewMode::Studio);
+
+    loadIRBtn.setButtonText (isRack ? "IR" : "LOAD IR (.WAV)");
 
     // Visibilidad limpia por modo
     snapCenterBtn.setVisible (! isRack);

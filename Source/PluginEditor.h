@@ -16,6 +16,13 @@ enum class StudioKnobStyle : int
     EqInnerBrass  = 3
 };
 
+enum class EditorViewMode : int
+{
+    Rack   = 0,
+    Studio = 1,
+    Stage  = 2
+};
+
 //==============================================================================
 // Cache compartido de imagenes, perillas 2x por zona, caratulas VU, fondo y salas 2x
 // (1 sola copia para todas las instancias; se libera 100% al cerrar editores)
@@ -26,7 +33,7 @@ struct SharedStudioAssets
 
     const juce::Image& getOrCreateKnobCapCache (int diameterPx, StudioKnobStyle style = StudioKnobStyle::VintageBrass);
     const juce::Image& getOrCreateVuFaceplate (int width, int height, bool showGR);
-    const juce::Image& getOrCreateEditorBg (int width, int height, bool stageExpanded);
+    const juce::Image& getOrCreateEditorBg (int width, int height, EditorViewMode viewMode);
     const juce::Image& getOrCreateStageRoomBg (int roomIdx, int wallsLive, int width, int height);
 
     // Carga bajo demanda (Lazy Loading): decodifica cada fuente/sala solo cuando se usa (~70% menos RAM UI!)
@@ -35,7 +42,6 @@ struct SharedStudioAssets
     const juce::Image& getFrfrBassImage();
     const juce::Image& getLineDirectImage();
 
-    juce::Image chassisImage;
     juce::Image logoImage;
     juce::Image neonTitleImg;
     std::array<juce::Image, 4> micImgs;
@@ -43,8 +49,10 @@ struct SharedStudioAssets
 
 private:
     juce::Image loadRoomRawTemp (int visualSlot) const;
+    juce::Image loadChassisTemp() const;
     static juce::Image loadBinaryResourceImage (int resIdx);
 
+    int chassisResIdx = -1;
     std::array<int, 4> roomResIdx { -1, -1, -1, -1 }; // 0: Shangri-La, 1: Canyon, 2: Volcano Closed, 3: Volcano Open
     std::array<int, 7> sourceResIdx { -1, -1, -1, -1, -1, -1, -1 };
     int frfrGuitarResIdx = -1, frfrBassResIdx = -1, lineDirectResIdx = -1;
@@ -56,9 +64,10 @@ private:
     int vuOutW = 0, vuOutH = 0;
     int vuGrW  = 0, vuGrH  = 0;
 
-    juce::Image bgNormal, bgExpanded;
+    juce::Image bgNormal, bgExpanded, bgRack;
     int bgNormW = 0, bgNormH = 0;
     int bgExpW  = 0, bgExpH  = 0;
+    int bgRackW = 0, bgRackH = 0;
 
     // 4 estados visuales de sala (Studio A, Studio B, Volcano Closed, Volcano Open)
     // x 2 tamanos (Normal y Expand Stage) para cero thrashing si hay 2 ventanas distintas abiertas
@@ -297,6 +306,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> depthAtt;
 
     int   speedIdx = 0;
+    int   lastActiveSpeedIdx = 1;
     float fanDepth = 0.50f;
     float dragStartDepth = 0.50f;
     float dragStartX = 0.0f;
@@ -522,6 +532,9 @@ private:
     void mirrorEqParamIfLinked (const juce::String& paramSuffix, float plainVal);
     void updateMonitorBoxForSource (int sourceIdx);
     void updateModeVisuals (int modeIdx);
+    void setViewMode (EditorViewMode nextMode);
+    void updateViewModeButtonsUI();
+    void updateRackRoomStatusUI();
     void endLinkedFarGesture();
     void setupKnob (juce::Slider& slider, juce::Label& label, const juce::String& text,
                     StudioKnobStyle style = StudioKnobStyle::VintageBrass, int dragSensitivityPx = 260);
@@ -538,6 +551,9 @@ private:
     // Punteros cacheados en editor (cero busquedas de strings en timerCallback)
     std::atomic<float>* pMode = nullptr;
     std::atomic<float>* pSource = nullptr;
+    std::atomic<float>* pRoom = nullptr;
+    std::atomic<float>* pRoomOn = nullptr;
+    std::atomic<float>* pVocalModOn = nullptr;
     std::atomic<float>* pFanSpeed = nullptr;
     std::atomic<float>* pFanTarget = nullptr;
     std::atomic<float>* pFanReverse = nullptr;
@@ -546,8 +562,11 @@ private:
     std::array<std::atomic<float>*, 4> pEqSlotType {};
 
     std::unique_ptr<juce::FileChooser> fileChooser;
-    bool stageExpanded = false;
+    EditorViewMode viewMode = EditorViewMode::Studio;
     float lastSavedUiScale = 1.0f;
+    bool lastRoomOnUi = true;
+    int lastRoomIdxUi = -1;
+    bool lastVocalModOnUi = false;
     int activeEqSlot = 0;  // 0: MAIN, 1: MIC 2 (PAIR), 2: MIC 3 (FAR L), 3: MIC 4 (FAR R)
     bool isSwitchingEqSlot = false;
     bool syncingFarGains = false;
@@ -598,7 +617,10 @@ private:
     juce::TextButton centerSelBtn    { "CENTER MIC" };
     juce::ToggleButton hqModeBtn     { "MIXING 2x HQ" };
     juce::TextButton tipsBtn         { "i TIPS" };
-    juce::TextButton expandStageBtn  { "EXPAND STAGE" };
+    juce::TextButton viewRackBtn     { "RACK" };
+    juce::TextButton viewStudioBtn   { "STUDIO" };
+    juce::TextButton viewStageBtn    { "STAGE" };
+    juce::ToggleButton rackRoomBtn   { "ROOM: STUDIO A" };
 
     juce::TextButton solo1Btn { "S" }, solo2Btn { "S" }, solo3Btn { "S" }, solo4Btn { "S" };
     juce::TextButton mic1SelBtn, mic2SelBtn, mic3SelBtn, mic4SelBtn;

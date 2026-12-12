@@ -383,6 +383,7 @@ public:
     void setLinkAirDecca (bool link) { linkAirDecca = link; stageStaticDirty = true; repaint(); }
     bool isAirDeccaLinked() const { return linkAirDecca; }
     void setShowTipsOverlay (bool show) { showTipsOverlay = show; stageStaticDirty = true; repaint(); }
+    void invalidateStage() { stageStaticDirty = true; repaint(); }
     void setSelectedStand (int idx);
     int getSelectedStand() const { return selectedStand; }
     void centerStand (int idx);
@@ -443,6 +444,7 @@ private:
     void updateStandFromBasePoint (int idx, juce::Point<float> targetBase, juce::Rectangle<float> area);
     void drawAmpFallback (juce::Graphics& g, float cx, float floorY, int sourceIdx, int monitorIdx, bool mainStereo, float scale, float alpha) const;
     void drawTipsOverlay (juce::Graphics& g, juce::Rectangle<float> area, int sourceIdx) const;
+    void renderStageScene (juce::Graphics& g, int cw, int ch);
     void rebuildStageStaticCache (int w, int h);
 
     BenBocazStudioProProcessor& processor;

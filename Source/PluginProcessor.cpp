@@ -760,28 +760,6 @@ void BenBocazStudioProProcessor::setStateInformation (const void* data, int size
 }
 
 
-void BenBocazStudioProProcessor::performUndo()
-{
-    if (undoManager.undo())
-    {
-        silentSamplesCount = 0;
-        isSleeping = false;
-        stateRevision.fetch_add (1, std::memory_order_relaxed);
-        needsFilterRefresh.store (true, std::memory_order_release);
-    }
-}
-
-void BenBocazStudioProProcessor::performRedo()
-{
-    if (undoManager.redo())
-    {
-        silentSamplesCount = 0;
-        isSleeping = false;
-        stateRevision.fetch_add (1, std::memory_order_relaxed);
-        needsFilterRefresh.store (true, std::memory_order_release);
-    }
-}
-
 void BenBocazStudioProProcessor::selectAbSlot (int slotIdx)
 {
     const int target = (slotIdx == 1) ? 1 : 0;

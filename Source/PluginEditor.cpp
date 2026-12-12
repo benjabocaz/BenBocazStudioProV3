@@ -450,29 +450,31 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx, 
                          : ((style == StudioKnobStyle::CompGraphite) ? 0.73f : 0.70f);
     const float capR = R * capRatio;
 
-    // Familia unificada de bronce envejecido estriado (consola boutique 70s; luz superior fija!)
-    juce::Colour skirtTop (0xff42362a), skirtBot (0xff0e0a07), outerRim (0xff9b7d52), innerRim (0xffe0b56d);
-    float rTint = 236.0f, gTint = 186.0f, bTint = 114.0f;
-    float baseLum = 0.55f, specAmp = 0.30f;
-    bool drawKnurling = true;
+    // Paleta diferenciada por zona de consola (v2.13.1: Bronce liso, Grafito estriado en Comp, Cobre estriado en Chambers)
+    juce::Colour skirtTop (0xff3c332c), skirtBot (0xff0d0a08), outerRim (0xff7a6448), innerRim (0xffd9ab62);
+    float rTint = 238.0f, gTint = 184.0f, bTint = 108.0f;
+    float baseLum = 0.56f, specAmp = 0.28f;
+    bool drawKnurling = false;
 
-    if (style == StudioKnobStyle::CompGraphite) // Bronce ahumado oscuro (cohesivo, sin choque frio!)
+    if (style == StudioKnobStyle::CompGraphite)
     {
-        skirtTop = juce::Colour (0xff352d25);
-        skirtBot = juce::Colour (0xff0c0907);
-        outerRim = juce::Colour (0xff8a7254);
-        innerRim = juce::Colour (0xffcca66e);
-        rTint = 212.0f; gTint = 172.0f; bTint = 116.0f;
-        baseLum = 0.48f; specAmp = 0.28f;
+        skirtTop = juce::Colour (0xff43484e);
+        skirtBot = juce::Colour (0xff121518);
+        outerRim = juce::Colour (0xff8a929c);
+        innerRim = juce::Colour (0xffb8c0c8);
+        rTint = 164.0f; gTint = 172.0f; bTint = 182.0f;
+        baseLum = 0.44f; specAmp = 0.26f;
+        drawKnurling = true;
     }
-    else if (style == StudioKnobStyle::ChamberCopper) // Bronce bruñido calido
+    else if (style == StudioKnobStyle::ChamberCopper)
     {
-        skirtTop = juce::Colour (0xff4b3424);
-        skirtBot = juce::Colour (0xff120b07);
-        outerRim = juce::Colour (0xffb08050);
-        innerRim = juce::Colour (0xffe8b472);
-        rTint = 242.0f; gTint = 176.0f; bTint = 108.0f;
+        skirtTop = juce::Colour (0xff4f2b1e);
+        skirtBot = juce::Colour (0xff160b07);
+        outerRim = juce::Colour (0xffb8704a);
+        innerRim = juce::Colour (0xffe59b6d);
+        rTint = 242.0f; gTint = 148.0f; bTint = 104.0f;
         baseLum = 0.54f; specAmp = 0.30f;
+        drawKnurling = true;
     }
     else if (style == StudioKnobStyle::EqInnerBrass)
     {
@@ -481,8 +483,7 @@ const juce::Image& SharedStudioAssets::getOrCreateKnobCapCache (int diameterPx, 
         outerRim = juce::Colour (0xffa8895c);
         innerRim = juce::Colour (0xffe6bf78);
         rTint = 232.0f; gTint = 192.0f; bTint = 132.0f;
-        baseLum = 0.54f; specAmp = 0.28f;
-        drawKnurling = false;
+        baseLum = 0.54f; specAmp = 0.26f;
     }
 
     {
@@ -609,98 +610,99 @@ const juce::Image& SharedStudioAssets::getOrCreateVuFaceplate (int width, int he
     g.setColour (juce::Colours::white.withAlpha (0.10f));
     g.drawHorizontalLine (static_cast<int> (plate.getY() + 1.5f), plate.getX() + 4.0f, plate.getRight() - 4.0f);
 
-    // 4 tornillos ranurados de bronce en las esquinas de la placa VU
+    // 4 tornillitos discretos en el marco estrecho del VU ancho
     auto drawVuScrew = [&] (float sx, float sy, float ang)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.fillEllipse (sx - 3.2f, sy - 2.6f, 6.8f, 6.8f);
-        juce::ColourGradient sg (juce::Colour (0xffbfa06d), sx - 1.5f, sy - 1.5f,
-                                 juce::Colour (0xff4d3a22), sx + 2.2f, sy + 2.2f, true);
+        g.setColour (juce::Colours::black.withAlpha (0.48f));
+        g.fillEllipse (sx - 2.3f, sy - 1.9f, 4.8f, 4.8f);
+        juce::ColourGradient sg (juce::Colour (0xffaa8e62), sx - 1.0f, sy - 1.0f,
+                                 juce::Colour (0xff44331f), sx + 1.6f, sy + 1.6f, true);
         g.setGradientFill (sg);
-        g.fillEllipse (sx - 3.0f, sy - 3.0f, 6.0f, 6.0f);
-        const float dx = std::cos (ang) * 2.2f, dy = std::sin (ang) * 2.2f;
+        g.fillEllipse (sx - 2.1f, sy - 2.1f, 4.2f, 4.2f);
+        const float dx = std::cos (ang) * 1.5f, dy = std::sin (ang) * 1.5f;
         g.setColour (juce::Colour (0xff1a120a));
-        g.drawLine (sx - dx, sy - dy, sx + dx, sy + dy, 1.0f);
+        g.drawLine (sx - dx, sy - dy, sx + dx, sy + dy, 0.85f);
     };
-    drawVuScrew (plate.getX() + 9.0f,     plate.getY() + 9.0f,      0.45f);
-    drawVuScrew (plate.getRight() - 9.0f, plate.getY() + 9.0f,     -0.65f);
-    drawVuScrew (plate.getX() + 9.0f,     plate.getBottom() - 9.0f,-0.35f);
-    drawVuScrew (plate.getRight() - 9.0f, plate.getBottom() - 9.0f, 0.85f);
+    drawVuScrew (plate.getX() + 6.0f,     plate.getY() + 7.0f,      0.45f);
+    drawVuScrew (plate.getRight() - 6.0f, plate.getY() + 7.0f,     -0.65f);
+    drawVuScrew (plate.getX() + 6.0f,     plate.getBottom() - 7.0f,-0.35f);
+    drawVuScrew (plate.getRight() - 6.0f, plate.getBottom() - 7.0f, 0.85f);
 
-    // Bisel empotrado circular-arqueado centrado
-    auto bezel = plate.reduced (24.0f, 4.0f);
+    // Bisel oscuro rectangular ancho empotrado
+    auto bezel = plate.reduced (11.5f, 3.0f);
     g.setColour (juce::Colour (0xff0b0806));
-    g.fillRoundedRectangle (bezel, 16.0f);
-    g.setColour (juce::Colour (0xff9b7d52).withAlpha (0.85f));
-    g.drawRoundedRectangle (bezel, 16.0f, 1.5f);
+    g.fillRoundedRectangle (bezel, 6.0f);
+    g.setColour (juce::Colour (0xff8a704e).withAlpha (0.78f));
+    g.drawRoundedRectangle (bezel, 6.0f, 1.15f);
 
-    auto glass = bezel.reduced (3.0f);
+    auto glass = bezel.reduced (2.5f);
     juce::Path glassClip;
-    glassClip.addRoundedRectangle (glass, 13.0f);
+    glassClip.addRoundedRectangle (glass, 4.0f);
     g.saveState();
     g.reduceClipRegion (glassClip);
 
-    // Lampara incandescente calida tipo VU vintage
-    juce::ColourGradient lamp (juce::Colour (0xffffefc2), glass.getCentreX(), glass.getBottom() - 2.0f,
-                               juce::Colour (0xffbe8632), glass.getCentreX(), glass.getY() - 6.0f, true);
+    // Lampara incandescente ambar calida tipo VU de consola 70s
+    juce::ColourGradient lamp (juce::Colour (0xffffefc0), glass.getCentreX(), glass.getBottom() + 2.0f,
+                               juce::Colour (0xffb98230), glass.getCentreX(), glass.getY() - 8.0f, true);
     g.setGradientFill (lamp);
     g.fillRect (glass);
 
     // Sombra interior superior del bisel sobre el vidrio
-    juce::ColourGradient innerSh (juce::Colours::black.withAlpha (0.42f), glass.getCentreX(), glass.getY(),
-                                  juce::Colours::transparentBlack, glass.getCentreX(), glass.getY() + 12.0f, false);
+    juce::ColourGradient innerSh (juce::Colours::black.withAlpha (0.36f), glass.getCentreX(), glass.getY(),
+                                  juce::Colours::transparentBlack, glass.getCentreX(), glass.getY() + 10.0f, false);
     g.setGradientFill (innerSh);
     g.fillRect (glass);
 
+    // Escala curva ancha y legible (~180 px de ancho dentro del vidrio de 282 px!)
     const float pivotX = glass.getCentreX();
-    const float pivotY = glass.getBottom() + 26.0f;
-    const float rad    = glass.getHeight() + 18.0f;
+    const float pivotY = glass.getBottom() + 184.0f;
+    const float arcR   = 210.0f;
+    const float lblR   = 221.0f;
+    constexpr float maxA = 0.44f;
 
-    // Arco principal + zona roja (+0 a +3 dB)
     juce::Path scaleArc;
-    scaleArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, -0.76f, 0.34f, true);
+    scaleArc.addCentredArc (pivotX, pivotY, arcR, arcR, 0.0f, -maxA, 0.25f, true);
     g.setColour (juce::Colour (0xff26190a));
     g.strokePath (scaleArc, juce::PathStrokeType (1.35f));
 
     juce::Path redArc;
-    redArc.addCentredArc (pivotX, pivotY, rad * 0.86f, rad * 0.86f, 0.0f, 0.34f, 0.76f, true);
+    redArc.addCentredArc (pivotX, pivotY, arcR, arcR, 0.0f, 0.25f, maxA, true);
     g.setColour (juce::Colour (0xffb82318));
-    g.strokePath (redArc, juce::PathStrokeType (2.6f));
+    g.strokePath (redArc, juce::PathStrokeType (2.4f));
 
-    // Marcas graduadas radiales + numeros nitidos
     struct VuMark { float norm; const char* lbl; bool red; };
     static constexpr std::array<VuMark, 7> marks {{
         { 0.02f, "-20", false },
-        { 0.24f, "-10", false },
-        { 0.42f, "-7",  false },
-        { 0.56f, "-5",  false },
-        { 0.70f, "-3",  false },
-        { 0.82f, "0",   false },
+        { 0.22f, "-10", false },
+        { 0.38f, "-7",  false },
+        { 0.52f, "-5",  false },
+        { 0.66f, "-3",  false },
+        { 0.80f, "0",   false },
         { 0.98f, "+3",  true  }
     }};
-    g.setFont (juce::Font (juce::FontOptions (8.0f).withStyle ("Bold")));
+    g.setFont (juce::Font (juce::FontOptions (8.4f).withStyle ("Bold")));
     for (const auto& m : marks)
     {
-        const float a  = juce::jmap (m.norm, 0.0f, 1.0f, -0.74f, 0.74f);
+        const float a  = juce::jmap (m.norm, 0.0f, 1.0f, -maxA, maxA);
         const float sn = std::sin (a), cs = -std::cos (a);
         g.setColour (m.red ? juce::Colour (0xffb82318) : juce::Colour (0xff26190a));
-        g.drawLine (pivotX + sn * (rad * 0.79f), pivotY + cs * (rad * 0.79f),
-                    pivotX + sn * (rad * 0.90f), pivotY + cs * (rad * 0.90f), m.red ? 1.4f : 1.1f);
-        const float lx = pivotX + sn * (rad * 1.02f);
-        const float ly = pivotY + cs * (rad * 1.02f);
-        g.drawText (m.lbl, juce::Rectangle<float> (lx - 11.0f, ly - 5.0f, 22.0f, 10.0f), juce::Justification::centred);
+        g.drawLine (pivotX + sn * (arcR - 4.5f), pivotY + cs * (arcR - 4.5f),
+                    pivotX + sn * (arcR + 3.0f), pivotY + cs * (arcR + 3.0f), m.red ? 1.4f : 1.05f);
+        const float lx = pivotX + sn * lblR;
+        const float ly = pivotY + cs * lblR;
+        g.drawText (m.lbl, juce::Rectangle<float> (lx - 13.0f, ly - 5.0f, 26.0f, 10.0f), juce::Justification::centred);
     }
 
     g.setColour (juce::Colour (0xff2b1c0b));
-    g.setFont (juce::Font (juce::FontOptions (9.4f).withStyle ("Bold")));
+    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
     g.drawText (showGR ? "GR  dB" : "VU  OUT",
-                juce::Rectangle<float> (glass.getCentreX() - 36.0f, glass.getBottom() - 15.0f, 72.0f, 13.0f),
+                juce::Rectangle<float> (glass.getCentreX() - 40.0f, glass.getBottom() - 14.0f, 80.0f, 12.0f),
                 juce::Justification::centred);
 
-    // Reflejo sutil de vidrio curvo
+    // Reflejo sutil superior de vidrio
     juce::Path gloss;
-    gloss.addEllipse (glass.getX() - 10.0f, glass.getY() - 14.0f, glass.getWidth() + 20.0f, 22.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.14f));
+    gloss.addEllipse (glass.getX() - 14.0f, glass.getY() - 14.0f, glass.getWidth() + 28.0f, 21.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.12f));
     g.fillPath (gloss);
 
     g.restoreState();
@@ -824,97 +826,92 @@ const juce::Image& SharedStudioAssets::getOrCreateEditorBg (int width, int heigh
 
     auto drawScrew = [&] (float cx, float cy, float ang)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.58f));
-        g.fillEllipse (cx - 3.3f, cy - 2.6f, 6.8f, 6.8f);
-        juce::ColourGradient sg (juce::Colour (0xffc9aa76), cx - 1.5f, cy - 1.5f,
-                                 juce::Colour (0xff4a3721), cx + 2.2f, cy + 2.2f, true);
+        g.setColour (juce::Colours::black.withAlpha (0.46f));
+        g.fillEllipse (cx - 2.4f, cy - 2.0f, 5.0f, 5.0f);
+        juce::ColourGradient sg (juce::Colour (0xffb09367), cx - 1.0f, cy - 1.0f,
+                                 juce::Colour (0xff453420), cx + 1.6f, cy + 1.6f, true);
         g.setGradientFill (sg);
-        g.fillEllipse (cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
-        g.setColour (juce::Colour (0xff2b1e11).withAlpha (0.85f));
-        g.drawEllipse (cx - 3.0f, cy - 3.0f, 6.0f, 6.0f, 0.7f);
-        const float dx = std::cos (ang) * 2.1f, dy = std::sin (ang) * 2.1f;
+        g.fillEllipse (cx - 2.2f, cy - 2.2f, 4.4f, 4.4f);
+        const float dx = std::cos (ang) * 1.5f, dy = std::sin (ang) * 1.5f;
         g.setColour (juce::Colour (0xff140d07));
-        g.drawLine (cx - dx, cy - dy, cx + dx, cy + dy, 1.0f);
+        g.drawLine (cx - dx, cy - dy, cx + dx, cy + dy, 0.85f);
     };
 
-    auto drawPanel = [&] (juce::Rectangle<int> r, const juce::String& title)
+    auto drawPanel = [&] (juce::Rectangle<int> r, const juce::String& title, bool drawHeaderRule = false)
     {
         auto rf = r.toFloat();
-        // Sombra exterior proyectada sobre la madera del chasis
-        g.setColour (juce::Colours::black.withAlpha (0.48f));
-        g.fillRoundedRectangle (rf.translated (0.0f, 2.5f).expanded (0.5f), 7.0f);
+        // Sombra suave exterior
+        g.setColour (juce::Colours::black.withAlpha (0.34f));
+        g.fillRoundedRectangle (rf.translated (0.0f, 2.0f), 6.5f);
 
-        // Cuerpo metalico oscuro con leve gradiente vertical de consola
-        juce::ColourGradient pGrad (juce::Colour (0xff231c16).withAlpha (0.84f), rf.getTopLeft(),
-                                    juce::Colour (0xff14100c).withAlpha (0.86f), rf.getBottomLeft(), false);
+        // Panel cafe espresso ahumado traslucido (~68%) para que la madera del chasis converse con toda la consola!
+        juce::ColourGradient pGrad (juce::Colour (0xff1c1510).withAlpha (0.68f), rf.getTopLeft(),
+                                    juce::Colour (0xff120d0a).withAlpha (0.72f), rf.getBottomLeft(), false);
         g.setGradientFill (pGrad);
         g.fillRoundedRectangle (rf, 6.0f);
 
-        // Bisel 3D: luz calida arriba, sombra profunda abajo + marco bronce envejecido
-        g.setColour (juce::Colour (0xff9c7f58).withAlpha (0.85f));
-        g.drawRoundedRectangle (rf, 6.0f, 1.35f);
-        g.setColour (juce::Colour (0xffffe2b0).withAlpha (0.16f));
-        g.drawHorizontalLine (static_cast<int> (rf.getY() + 1.5f), rf.getX() + 6.0f, rf.getRight() - 6.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.55f));
-        g.drawRoundedRectangle (rf.reduced (1.6f), 4.8f, 1.0f);
+        // Borde bronce envejecido fino y elegante + brillo superior sutil
+        g.setColour (juce::Colour (0xff8c7250).withAlpha (0.74f));
+        g.drawRoundedRectangle (rf, 6.0f, 1.05f);
+        g.setColour (juce::Colour (0xffffe8c4).withAlpha (0.10f));
+        g.drawHorizontalLine (static_cast<int> (rf.getY() + 1.2f), rf.getX() + 6.0f, rf.getRight() - 6.0f);
 
-        // 4 tornillos ranurados de bronce en las 4 esquinas (angulos variados organicos)
+        // 4 tornillos pequenos y discretos en las esquinas
         const float seed = static_cast<float> ((r.getX() * 13 + r.getY() * 7) % 10) * 0.27f;
-        drawScrew (rf.getX() + 8.5f,     rf.getY() + 9.0f,      0.40f + seed);
-        drawScrew (rf.getRight() - 8.5f, rf.getY() + 9.0f,     -0.55f + seed);
-        drawScrew (rf.getX() + 8.5f,     rf.getBottom() - 8.5f,-0.25f + seed);
-        drawScrew (rf.getRight() - 8.5f, rf.getBottom() - 8.5f, 0.78f + seed);
+        drawScrew (rf.getX() + 7.5f,     rf.getY() + 8.0f,      0.40f + seed);
+        drawScrew (rf.getRight() - 7.5f, rf.getY() + 8.0f,     -0.55f + seed);
+        drawScrew (rf.getX() + 7.5f,     rf.getBottom() - 7.5f,-0.25f + seed);
+        drawScrew (rf.getRight() - 7.5f, rf.getBottom() - 7.5f, 0.78f + seed);
 
-        g.setColour (juce::Colour (0xffe8b058));
-        g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-        g.drawText (title, r.reduced (18, 5).removeFromTop (16), juce::Justification::centredLeft);
+        // Titulo en dorado champana suave (serigrafia elegante, sin amarillo estridente)
+        g.setColour (juce::Colour (0xffd8ba84));
+        g.setFont (juce::Font (juce::FontOptions (9.8f).withStyle ("Bold")));
+        g.drawText (title, r.reduced (17, 5).removeFromTop (16), juce::Justification::centredLeft);
+
+        if (drawHeaderRule)
+        {
+            g.setColour (juce::Colour (0xff8c7250).withAlpha (0.28f));
+            g.drawHorizontalLine (r.getY() + 24, rf.getX() + 14.0f, rf.getRight() - 14.0f);
+        }
     };
 
     auto drawFanCapsule = [&] (juce::Rectangle<float> box)
     {
-        g.setColour (juce::Colour (0xff100c09).withAlpha (0.94f));
+        g.setColour (juce::Colour (0xff100c09).withAlpha (0.86f));
         g.fillRoundedRectangle (box, 5.0f);
-        g.setColour (juce::Colour (0xffa6824e).withAlpha (0.82f));
-        g.drawRoundedRectangle (box, 5.0f, 1.15f);
+        g.setColour (juce::Colour (0xff8c7250).withAlpha (0.72f));
+        g.drawRoundedRectangle (box, 5.0f, 1.0f);
     };
 
     if (viewMode == EditorViewMode::Rack)
     {
-        // Modo Rack Compacto (Channel Strip horizontal 1260x368)
-        drawPanel ({ 24,   108, 232, 248 }, "PREAMP & MIC MOD");
-        drawPanel ({ 264,  108, 364, 248 }, "ANALOG CONSOLE EQ");
-        drawPanel ({ 636,  108, 274, 248 }, "COMP & PARALLEL");
-        drawPanel ({ 918,  108, 206, 248 }, "ECHO CHAMBERS");
-        drawPanel ({ 1132, 108, 104, 248 }, "MASTER");
-
-        g.setColour (juce::Colour (0xff6e573e).withAlpha (0.55f));
-        g.drawHorizontalLine (205, 34.0f, 246.0f);
+        // Modo Rack Boutique limpio (1260x470): EQ amplio al centro + 2 perillas verticales por bloque!
+        drawPanel ({ 24,   108, 176, 350 }, "PREAMP",                   true);
+        drawPanel ({ 210,  108, 486, 350 }, "ANALOG CONSOLE EQ (MAIN)", true);
+        drawPanel ({ 706,  108, 190, 350 }, "COMPRESSOR",               true);
+        drawPanel ({ 906,  108, 190, 350 }, "ECHO CHAMBERS",            true);
+        drawPanel ({ 1106, 108, 130, 350 }, "MASTER",                   true);
     }
     else if (viewMode == EditorViewMode::Stage)
     {
-        drawPanel ({ 24, 108, 1212, 668 }, "LIVE ROOM 3D STAGE");
+        drawPanel ({ 24, 108, 1212, 668 }, "LIVE ROOM 3D STAGE", false);
         drawFanCapsule ({ 714.0f, 110.0f, 206.0f, 26.0f });
     }
     else
     {
-        drawPanel ({ 24,   108, 256, 450 }, "VOCAL MIC MOD & SOURCE");
-        drawPanel ({ 292,  108, 656, 450 }, "LIVE ROOM 3D STAGE");
-        drawPanel ({ 960,  108, 276, 450 }, "ECHO CHAMBERS & IR");
-        drawPanel ({ 24,   568, 576, 208 }, "ANALOG CONSOLE EQ");
-        drawPanel ({ 612,  568, 476, 208 }, "OUTBOARD & PARALLEL COMP");
-        drawPanel ({ 1100, 568, 136, 208 }, "MASTER");
+        drawPanel ({ 24,   108, 256, 450 }, "VOCAL MIC MOD & SOURCE",   false);
+        drawPanel ({ 292,  108, 656, 450 }, "LIVE ROOM 3D STAGE",       false);
+        drawPanel ({ 960,  108, 276, 450 }, "ECHO CHAMBERS & IR",       false);
+        drawPanel ({ 24,   568, 576, 208 }, "ANALOG CONSOLE EQ",        false);
+        drawPanel ({ 612,  568, 476, 208 }, "OUTBOARD & PARALLEL COMP", false);
+        drawPanel ({ 1100, 568, 136, 208 }, "MASTER",                   false);
 
         drawFanCapsule ({ 428.0f, 110.0f, 206.0f, 26.0f });
 
-        // Sub-marcos embutidos sutiles
-        g.setColour (juce::Colour (0xff0f0b08).withAlpha (0.45f));
-        g.fillRoundedRectangle (34.0f, 398.0f, 236.0f, 148.0f, 5.0f);
-        g.setColour (juce::Colour (0xff785f44).withAlpha (0.55f));
-        g.drawRoundedRectangle (34.0f, 398.0f, 236.0f, 148.0f, 5.0f, 1.0f);
-
-        g.setColour (juce::Colour (0xff614e39).withAlpha (0.55f));
+        g.setColour (juce::Colour (0xff786044).withAlpha (0.42f));
         g.drawHorizontalLine (286, 36.0f, 268.0f);
-        g.drawVerticalLine (916, 598.0f, 766.0f);
+        g.drawHorizontalLine (394, 36.0f, 268.0f);
+        g.drawVerticalLine   (916, 598.0f, 766.0f);
     }
 
     cachedW = w;
@@ -1110,61 +1107,35 @@ void RusticStudioLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleB
     auto area = button.getLocalBounds().toFloat().reduced (0.5f);
     const bool isOn = button.getToggleState();
 
-    juce::ColourGradient bg (isOn ? juce::Colour (0xff322416) : (isHighlighted ? juce::Colour (0xff282019) : juce::Colour (0xff18130f)),
+    // Boton boutique limpio de un solo LED ambar (sin doble switch recargado)
+    juce::ColourGradient bg (isOn ? juce::Colour (0xff2e2216) : (isHighlighted ? juce::Colour (0xff261e17) : juce::Colour (0xff17120e)),
                              area.getTopLeft(),
-                             isOn ? juce::Colour (0xff21170e) : juce::Colour (0xff110d0a),
+                             isOn ? juce::Colour (0xff1e160e) : juce::Colour (0xff110d0a),
                              area.getBottomLeft(), false);
     g.setGradientFill (bg);
     g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (isOn ? juce::Colour (0xffe5ab52) : juce::Colour (0xff5c4b39));
-    g.drawRoundedRectangle (area, 4.0f, isOn ? 1.35f : 1.0f);
+    g.setColour (isOn ? juce::Colour (0xffcfa05a) : juce::Colour (0xff564636));
+    g.drawRoundedRectangle (area, 4.0f, isOn ? 1.2f : 0.95f);
 
-    // LED ambar a la izquierda
-    const float ledR = 3.4f;
-    const float ledX = area.getX() + 8.5f;
+    const float ledR = 3.5f;
+    const float ledX = area.getX() + 9.0f;
     const float ledY = area.getCentreY();
     if (isOn)
     {
-        g.setColour (juce::Colour (0xffffb84d).withAlpha (0.38f));
+        g.setColour (juce::Colour (0xffffb84d).withAlpha (0.36f));
         g.fillEllipse (ledX - ledR * 1.9f, ledY - ledR * 1.9f, ledR * 3.8f, ledR * 3.8f);
-        g.setColour (juce::Colour (0xffffcf70));
+        g.setColour (juce::Colour (0xffffcc68));
     }
     else
     {
-        g.setColour (juce::Colour (0xff3d332a));
+        g.setColour (juce::Colour (0xff3c3228));
     }
     g.fillEllipse (ledX - ledR, ledY - ledR, ledR * 2.0f, ledR * 2.0f);
 
-    // Switch metalico fisico a la derecha en botones con espacio (>= 92 px)
-    const bool hasPhysicalSwitch = (area.getWidth() >= 92.0f);
-    float rightTrim = 3.0f;
-    if (hasPhysicalSwitch)
-    {
-        const float swW = 20.0f;
-        const float swH = std::min (11.5f, area.getHeight() - 6.0f);
-        juce::Rectangle<float> track (area.getRight() - swW - 5.0f, area.getCentreY() - swH * 0.5f, swW, swH);
-
-        g.setColour (juce::Colour (0xff0b0806));
-        g.fillRoundedRectangle (track, swH * 0.5f);
-        g.setColour (isOn ? juce::Colour (0xffa8804a) : juce::Colour (0xff4a3d30));
-        g.drawRoundedRectangle (track, swH * 0.5f, 0.9f);
-
-        const float knobD = swH - 2.2f;
-        const float kx = isOn ? (track.getRight() - knobD - 1.2f) : (track.getX() + 1.2f);
-        const float ky = track.getY() + 1.1f;
-        juce::ColourGradient metal (juce::Colour (0xffe8cfa0), kx, ky,
-                                    juce::Colour (0xff6e5638), kx + knobD, ky + knobD, false);
-        g.setGradientFill (metal);
-        g.fillEllipse (kx, ky, knobD, knobD);
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.drawEllipse (kx, ky, knobD, knobD, 0.7f);
-        rightTrim = swW + 8.0f;
-    }
-
-    g.setColour (isOn ? juce::Colour (0xfffcf2de) : juce::Colour (0xffa69683));
+    g.setColour (isOn ? juce::Colour (0xfff6ecda) : juce::Colour (0xffa89986));
     g.setFont (juce::Font (juce::FontOptions (8.9f).withStyle ("Bold")));
     g.drawText (button.getButtonText(),
-                area.withTrimmedLeft (15.5f).withTrimmedRight (rightTrim),
+                area.withTrimmedLeft (16.0f).reduced (2.0f, 0.0f),
                 juce::Justification::centredLeft, true);
 }
 
@@ -1230,15 +1201,16 @@ float AnalogHpfKnob::valueToAngle (float hz) const noexcept
 void AnalogHpfKnob::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
-    g.setColour (juce::Colour (0xffe5b05c));
-    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
+    g.setColour (juce::Colour (0xffeae0ce));
+    g.setFont (juce::Font (juce::FontOptions (9.1f).withStyle ("Bold")));
     g.drawText ("HPF", b.removeFromTop (14.0f), juce::Justification::centred);
 
     auto readoutArea = b.removeFromBottom (18.0f);
     const float cx = b.getCentreX();
     const float cy = b.getCentreY() + 2.0f;
+    const bool medium  = (getWidth() < 126);
     const bool compact = (getWidth() < 105);
-    const float outerR = compact ? 19.5f : 32.0f;
+    const float outerR = compact ? 19.5f : (medium ? 28.0f : 32.0f);
 
     // Serigrafia analogica grabada directo sobre el chasis
     struct Mark { float hz; const char* lbl; };
@@ -1261,7 +1233,7 @@ void AnalogHpfKnob::paint (juce::Graphics& g)
         g.setColour (active ? juce::Colour (0xfff4c370) : juce::Colour (0xff9e8d74));
         g.fillEllipse (cx + sn * (outerR + dotOff) - 1.4f, cy + cs * (outerR + dotOff) - 1.4f, 2.8f, 2.8f);
 
-        const float lblOff = compact ? 12.5f : 18.5f;
+        const float lblOff = compact ? 12.5f : (medium ? 16.0f : 18.5f);
         const float lx = std::clamp (cx + sn * (outerR + lblOff), 11.0f, static_cast<float> (getWidth()) - 11.0f);
         const float ly = cy + cs * (outerR + (compact ? 11.5f : 16.5f));
         g.setColour (active ? juce::Colour (0xfffaf0dc) : juce::Colour (0xffc9b89e));
@@ -1279,7 +1251,7 @@ void AnalogHpfKnob::paint (juce::Graphics& g)
     g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, isHovered ? 1.4f : 1.0f);
 
     // Tapa central de bronce torneado 2x
-    const int capDiam = compact ? 30 : 50;
+    const int capDiam = compact ? 30 : (medium ? 44 : 50);
     const auto& capImg = assets->getOrCreateKnobCapCache (capDiam, StudioKnobStyle::EqInnerBrass);
     const float drawSz = static_cast<float> (capDiam) + 12.0f;
     g.drawImage (capImg, juce::Rectangle<float> (cx - drawSz * 0.5f, cy - drawSz * 0.5f, drawSz, drawSz),
@@ -1419,8 +1391,8 @@ juce::Point<float> DualConcentricEqKnob::getDialCentre() const noexcept
     return { b.getCentreX(), b.getCentreY() + 2.0f };
 }
 
-float DualConcentricEqKnob::getOuterRadius() const noexcept { return getWidth() < 105 ? 20.5f : 34.0f; }
-float DualConcentricEqKnob::getInnerRadius() const noexcept { return getWidth() < 105 ? 13.0f : 21.5f; }
+float DualConcentricEqKnob::getOuterRadius() const noexcept { return getWidth() < 105 ? 20.5f : (getWidth() < 126 ? 29.0f : 34.0f); }
+float DualConcentricEqKnob::getInnerRadius() const noexcept { return getWidth() < 105 ? 13.0f : (getWidth() < 126 ? 18.5f : 21.5f); }
 
 float DualConcentricEqKnob::freqIndexToAngle (int idx) const noexcept
 {
@@ -1450,8 +1422,8 @@ int DualConcentricEqKnob::findClickedFreqLabel (juce::Point<float> pt) const noe
 void DualConcentricEqKnob::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat();
-    g.setColour (juce::Colour (0xffe5b05c));
-    g.setFont (juce::Font (juce::FontOptions (9.2f).withStyle ("Bold")));
+    g.setColour (juce::Colour (0xffeae0ce));
+    g.setFont (juce::Font (juce::FontOptions (9.1f).withStyle ("Bold")));
     g.drawText (title, b.removeFromTop (14.0f), juce::Justification::centred);
 
     auto readoutArea = b.removeFromBottom (18.0f);
@@ -1473,8 +1445,9 @@ void DualConcentricEqKnob::paint (juce::Graphics& g)
         const float dotR = isSel ? (compact ? 1.7f : 2.1f) : 1.3f;
         g.fillEllipse (c.x + sn * (outerR + dotOff) - dotR, c.y + cs * (outerR + dotOff) - dotR, dotR * 2.0f, dotR * 2.0f);
 
-        const float lx = std::clamp (c.x + sn * (outerR + (compact ? 12.5f : 18.0f)), 12.0f, static_cast<float> (getWidth()) - 12.0f);
-        const float ly = c.y + cs * (outerR + (compact ? 11.5f : 15.5f));
+        const bool medium = (getWidth() < 126);
+        const float lx = std::clamp (c.x + sn * (outerR + (compact ? 12.5f : (medium ? 16.0f : 18.0f))), 13.0f, static_cast<float> (getWidth()) - 13.0f);
+        const float ly = c.y + cs * (outerR + (compact ? 11.5f : (medium ? 14.5f : 15.5f)));
         g.setColour (isSel ? juce::Colour (0xfffff4dc) : juce::Colour (0xffc2b197));
         g.drawText (freqLabels[i], juce::Rectangle<float> (lx - 13.0f, ly - 5.5f, 26.0f, 11.0f), juce::Justification::centred);
     }
@@ -2246,22 +2219,21 @@ void AnalogVuMeter::paint (juce::Graphics& g)
     const auto& face = assets->getOrCreateVuFaceplate (getWidth(), getHeight(), showGR);
     g.drawImage (face, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 
-    auto glass = getLocalBounds().toFloat().reduced (28.0f, 8.0f);
+    auto glass = getLocalBounds().toFloat().reduced (15.0f, 6.5f);
     const float pivotX = glass.getCentreX();
-    const float pivotY = glass.getBottom() + 26.0f;
-    const float rad    = glass.getHeight() + 18.0f;
-    const float needleAngle = juce::jmap (smoothedNeedle, 0.0f, 1.0f, -0.74f, 0.74f);
+    const float pivotY = glass.getBottom() + 184.0f;
+    const float needleR = 216.0f;
+    const float needleAngle = juce::jmap (smoothedNeedle, 0.0f, 1.0f, -0.44f, 0.44f);
 
     g.saveState();
     juce::Path clip;
-    clip.addRoundedRectangle (glass, 12.0f);
+    clip.addRoundedRectangle (glass, 4.0f);
     g.reduceClipRegion (clip);
 
-    // Sombra sutil de la aguja + aguja fina oscura
-    const float tipX = pivotX + std::sin (needleAngle) * (rad * 0.96f);
-    const float tipY = pivotY - std::cos (needleAngle) * (rad * 0.96f);
-    g.setColour (juce::Colours::black.withAlpha (0.24f));
-    g.drawLine (pivotX + 1.5f, pivotY + 1.5f, tipX + 1.5f, tipY + 1.5f, 2.0f);
+    const float tipX = pivotX + std::sin (needleAngle) * needleR;
+    const float tipY = pivotY - std::cos (needleAngle) * needleR;
+    g.setColour (juce::Colours::black.withAlpha (0.22f));
+    g.drawLine (pivotX + 1.4f, pivotY + 1.4f, tipX + 1.4f, tipY + 1.4f, 1.9f);
     g.setColour (juce::Colour (0xff1a1108));
     g.drawLine (pivotX, pivotY, tipX, tipY, 1.65f);
     g.restoreState();
@@ -3254,7 +3226,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     setLookAndFeel (&rusticLAF);
     canvasRoot.onPaint = [this] (juce::Graphics& g)
     {
-        const int logH = (viewMode == EditorViewMode::Rack) ? 368 : 790;
+        const int logH = (viewMode == EditorViewMode::Rack) ? 470 : 790;
         const auto& bgImg = assets->getOrCreateEditorBg (1260, logH, viewMode);
         g.drawImage (bgImg, juce::Rectangle<float> (0.0f, 0.0f, 1260.0f, static_cast<float> (logH)), juce::RectanglePlacement::stretchToFit);
     };
@@ -3286,7 +3258,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     roomPad.onSelectedStandChanged = [this] (int selIdx) { updateSelectedStandButtonsUI (selIdx); };
 
     presetLbl.setText ("PRESET", juce::dontSendNotification);
-    presetLbl.setColour (juce::Label::textColourId, juce::Colour (0xffe5a94c));
+    presetLbl.setColour (juce::Label::textColourId, juce::Colour (0xffd8ba84));
     presetLbl.setFont (juce::Font (juce::FontOptions (9.4f).withStyle ("Bold")));
     canvasRoot.addAndMakeVisible (presetLbl);
 
@@ -3375,9 +3347,12 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     tipsBtn.onClick = [this] { roomPad.setShowTipsOverlay (tipsBtn.getToggleState()); };
     canvasRoot.addAndMakeVisible (tipsBtn);
 
-    viewRackBtn.getProperties().set ("consoleKeycap", true);
-    viewStudioBtn.getProperties().set ("consoleKeycap", true);
-    viewStageBtn.getProperties().set ("consoleKeycap", true);
+    for (auto* vb : { &viewRackBtn, &viewStudioBtn, &viewStageBtn })
+    {
+        vb->getProperties().set ("consoleKeycap", true);
+        vb->setColour (juce::TextButton::textColourOffId, juce::Colour (0xffc9bba6));
+        vb->setColour (juce::TextButton::textColourOnId,  juce::Colour (0xfffff3dc));
+    }
     viewRackBtn.onClick   = [this] { setViewMode (EditorViewMode::Rack); };
     viewStudioBtn.onClick = [this] { setViewMode (EditorViewMode::Studio); };
     viewStageBtn.onClick  = [this] { setViewMode (EditorViewMode::Stage); };
@@ -3741,6 +3716,7 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
 
     const float savedScale = std::clamp (static_cast<float> (audioProcessor.apvts.state.getProperty ("uiScale", 1.0)), 0.75f, 1.35f);
     lastSavedUiScale = savedScale;
+    pendingUiScale   = savedScale;
     setResizable (true, true);
     setResizeLimits (945, 593, 1701, 1066);
     if (auto* c = getConstrainer())
@@ -3802,6 +3778,16 @@ void BenBocazStudioProEditor::timerCallback()
 {
     if (! isShowing())
         return;
+
+    if (uiScaleDirty && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+    {
+        uiScaleDirty = false;
+        if (std::abs (pendingUiScale - lastSavedUiScale) > 0.005f)
+        {
+            lastSavedUiScale = pendingUiScale;
+            audioProcessor.apvts.state.setProperty ("uiScale", static_cast<double> (pendingUiScale), nullptr);
+        }
+    }
 
     syncUiPrefsFromState();
 
@@ -5031,16 +5017,13 @@ void BenBocazStudioProEditor::setupKnob (juce::Slider& slider, juce::Label& labe
     slider.setMouseDragSensitivity (std::max (160, dragSensitivityPx));
     slider.setVelocityBasedMode (false);
     slider.getProperties().set ("knobStyle", static_cast<int> (style));
-    slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffe0d1b8));
+    slider.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xfff2e8d6));
     slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     canvasRoot.addAndMakeVisible (slider);
 
     label.setText (text, juce::dontSendNotification);
     label.setJustificationType (juce::Justification::centred);
-    const juce::Colour lblCol = (style == StudioKnobStyle::CompGraphite)  ? juce::Colour (0xffcdd6e0)
-                              : (style == StudioKnobStyle::ChamberCopper) ? juce::Colour (0xffeba472)
-                                                                          : juce::Colour (0xffe5b05c);
-    label.setColour (juce::Label::textColourId, lblCol);
+    label.setColour (juce::Label::textColourId, juce::Colour (0xffeae0ce));
     label.setFont (juce::Font (juce::FontOptions (8.8f).withStyle ("Bold")));
     canvasRoot.addAndMakeVisible (label);
 }
@@ -5060,6 +5043,8 @@ void BenBocazStudioProEditor::setupStandKnob (juce::Slider& slider, juce::TextBu
     selectBtn.setButtonText (text);
     selectBtn.setClickingTogglesState (false);
     selectBtn.getProperties().set ("consoleKeycap", true);
+    selectBtn.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffc9bba6));
+    selectBtn.setColour (juce::TextButton::textColourOnId,  juce::Colour (0xfffff3dc));
     selectBtn.onClick = [this, standIdx] { roomPad.setSelectedStand (standIdx); };
     canvasRoot.addAndMakeVisible (selectBtn);
 }
@@ -5088,15 +5073,24 @@ void BenBocazStudioProEditor::setViewMode (EditorViewMode nextMode)
     viewMode = nextMode;
     const bool isRack = (viewMode == EditorViewMode::Rack);
 
+    // En Modo Rack siempre refleja el MAIN CONSOLE EQ para cero ambiguedad
+    if (isRack && activeEqSlot != 0)
+        setActiveEqSlot (0);
+
     updateViewModeButtonsUI();
     updateRackRoomStatusUI();
 
-    const int logH = isRack ? 368 : 790;
+    const int logH = isRack ? 470 : 790;
+
+    // Pre-hornea el fondo 2x y acomoda controles ANTES de redimensionar la ventana -> 0 sobresaltos!
+    (void) assets->getOrCreateEditorBg (1260, logH, viewMode);
     canvasRoot.setBounds (0, 0, 1260, logH);
+    layoutControls();
 
     if (wasRack != isRack)
     {
-        const float sc = std::clamp (lastSavedUiScale, 0.75f, 1.35f);
+        const juce::ScopedValueSetter<bool> switchGuard (isSwitchingViewMode, true);
+        const float sc = std::clamp (uiScaleDirty ? pendingUiScale : lastSavedUiScale, 0.75f, 1.35f);
         setResizeLimits (945, static_cast<int> (std::round (logH * 0.75f)),
                          1701, static_cast<int> (std::round (logH * 1.35f)));
         if (auto* c = getConstrainer())
@@ -5105,7 +5099,6 @@ void BenBocazStudioProEditor::setViewMode (EditorViewMode nextMode)
                  static_cast<int> (std::round (static_cast<float> (logH) * sc)));
     }
 
-    layoutControls();
     canvasRoot.repaint();
 }
 
@@ -5128,7 +5121,7 @@ void BenBocazStudioProEditor::updateRackRoomStatusUI()
 
 void BenBocazStudioProEditor::resized()
 {
-    const float logH   = (viewMode == EditorViewMode::Rack) ? 368.0f : 790.0f;
+    const float logH   = (viewMode == EditorViewMode::Rack) ? 470.0f : 790.0f;
     const float scaleX = static_cast<float> (getWidth())  / 1260.0f;
     const float scaleY = static_cast<float> (getHeight()) / logH;
     const float scale  = std::clamp (std::min (scaleX, scaleY), 0.75f, 1.35f);
@@ -5136,10 +5129,10 @@ void BenBocazStudioProEditor::resized()
     const float offY   = std::max (0.0f, (static_cast<float> (getHeight()) - logH    * scale) * 0.5f);
     canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, offY));
 
-    if (std::abs (scale - lastSavedUiScale) > 0.005f)
+    if (! isSwitchingViewMode && std::abs (scale - pendingUiScale) > 0.003f)
     {
-        lastSavedUiScale = scale;
-        audioProcessor.apvts.state.setProperty ("uiScale", static_cast<double> (scale), nullptr);
+        pendingUiScale = scale;
+        uiScaleDirty   = true;
     }
 }
 
@@ -5199,27 +5192,25 @@ void BenBocazStudioProEditor::layoutControls()
         c->setVisible (! isRack);
     }
 
+    // Controles visibles en RACK y STUDIO (ocultos en STAGE)
     for (auto* c : std::initializer_list<juce::Component*> {
-        &vocalModBtn, &vocalSrcLbl, &vocalSrcBox, &vocalTgtLbl, &vocalTgtBox,
-        &vocalOutLbl, &vocalOutSlider,
-        &eqTubeLbl, &eqTubeBox, &inGainLbl, &inGainSlider, &driveLbl, &driveSlider,
-        &chamberOnBtn, &chamberLbl, &chamberBox, &loadIRBtn,
-        &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
-        &eqOnBtn, &eqTypeLbl, &eqTypeBox,
-        &eqHpfKnob, &eqLowDualKnob, &eqMidDualKnob, &eqHighDualKnob,
-        &compOnBtn, &compLbl, &compBox, &compScLinkBtn, &compScFiltBtn,
-        &compThreshLbl, &compThreshSlider, &compMixLbl, &compMixSlider,
-        &parCompOnBtn, &parAmtLbl, &parAmtSlider, &parRouteLbl, &parRouteBox,
+        &vocalModBtn, &eqTubeBox, &inGainLbl, &inGainSlider, &driveLbl, &driveSlider,
+        &eqOnBtn, &eqTypeBox, &eqHpfKnob, &eqLowDualKnob, &eqMidDualKnob, &eqHighDualKnob,
+        &compOnBtn, &compBox, &parCompOnBtn, &compThreshLbl, &compThreshSlider, &compMixLbl, &compMixSlider,
+        &chamberOnBtn, &chamberBox, &chMixLbl, &chMixSlider, &chDecayLbl, &chDecaySlider,
         &outGainLbl, &outGainSlider, &monoCheckBtn, &ioLockBtn
     })
     {
         c->setVisible (! isStage);
     }
 
-    // Controles exclusivos de STUDIO (ocultos en RACK y STAGE)
+    // Controles exclusivos de STUDIO (ocultos en RACK para mantenerlo limpio y despejado, y ocultos en STAGE)
     for (auto* c : std::initializer_list<juce::Component*> {
-        &vocalInLbl, &vocalInSlider, &irNameLbl,
-        &eqSlotMainBtn, &eqSlotMic2Btn, &eqSlotMic3Btn, &eqSlotMic4Btn, &eqSlotInfoLbl,
+        &vocalSrcLbl, &vocalSrcBox, &vocalTgtLbl, &vocalTgtBox,
+        &vocalInLbl, &vocalInSlider, &vocalOutLbl, &vocalOutSlider, &eqTubeLbl,
+        &eqSlotMainBtn, &eqSlotMic2Btn, &eqSlotMic3Btn, &eqSlotMic4Btn, &eqSlotInfoLbl, &eqTypeLbl,
+        &compLbl, &compScLinkBtn, &compScFiltBtn, &parAmtLbl, &parAmtSlider, &parRouteLbl, &parRouteBox,
+        &chamberLbl, &loadIRBtn, &irNameLbl, &chPreLbl, &chPreSlider, &chWidthLbl, &chWidthSlider,
         &sourceLbl, &monitorLbl, &roomLbl, &wallsLbl
     })
     {
@@ -5232,50 +5223,43 @@ void BenBocazStudioProEditor::layoutControls()
 
     if (isRack)
     {
-        // 1. PREAMP & MIC MOD (24..256, y=108..356) — Opcion B: 3 perillas (INPUT, TUBE DRIVE, MIC OUT)
-        vocalModBtn.setBounds    (34,  132, 212, 20);
-        vocalSrcLbl.setBounds    (34,  156, 102, 11); vocalSrcBox.setBounds  (34,  168, 102, 20);
-        vocalTgtLbl.setBounds    (144, 156, 102, 11); vocalTgtBox.setBounds  (144, 168, 102, 20);
-        eqTubeLbl.setBounds      (34,  212, 212, 11); eqTubeBox.setBounds    (34,  224, 212, 20);
-        inGainLbl.setBounds      (32,  256, 68,  12); inGainSlider.setBounds   (36,  270, 62, 72);
-        driveLbl.setBounds       (106, 256, 68,  12); driveSlider.setBounds    (110, 270, 62, 72);
-        vocalOutLbl.setBounds    (180, 256, 68,  12); vocalOutSlider.setBounds (184, 270, 62, 72);
+        vocalModBtn.setButtonText ("VOCAL MOD");
 
-        // 2. ANALOG CONSOLE EQ (264..628, y=108..356) — HPF + 3 Perillas Concentricas Neve 1073 compactas
-        eqOnBtn.setBounds        (542, 113, 76,  20);
-        eqTypeLbl.setBounds      (274, 139, 66,  12); eqTypeBox.setBounds (344, 137, 274, 21);
-        eqHpfKnob.setBounds      (270, 174, 88,  164);
-        eqLowDualKnob.setBounds  (358, 174, 88,  164);
-        eqMidDualKnob.setBounds  (446, 174, 88,  164);
-        eqHighDualKnob.setBounds (534, 174, 88,  164);
+        // 1. PREAMP (x=24..200, y=108..458) — limpio, 2 perillas grandes apiladas
+        vocalModBtn.setBounds    (36,  144, 152, 20);
+        eqTubeBox.setBounds      (36,  172, 152, 23);
+        inGainLbl.setBounds      (64,  214, 96,  12); inGainSlider.setBounds   (74,  228, 76, 88);
+        driveLbl.setBounds       (64,  330, 96,  12); driveSlider.setBounds    (74,  344, 76, 88);
 
-        // 3. COMP & PARALLEL (636..910, y=108..356)
-        compOnBtn.setBounds      (820, 113, 80,  20);
-        compLbl.setBounds        (646, 138, 128, 11); compBox.setBounds       (646, 150, 146, 21);
-        compScLinkBtn.setBounds  (798, 138, 102, 19);
-        compScFiltBtn.setBounds  (798, 160, 102, 19);
-        parCompOnBtn.setBounds   (646, 184, 124, 20);
-        parRouteLbl.setBounds    (776, 184, 0,   0);  parRouteBox.setBounds   (776, 184, 124, 20);
-        compThreshLbl.setBounds  (646, 232, 80,  12); compThreshSlider.setBounds (652, 246, 68, 84);
-        compMixLbl.setBounds     (734, 232, 80,  12); compMixSlider.setBounds    (740, 246, 68, 84);
-        parAmtLbl.setBounds      (822, 232, 80,  12); parAmtSlider.setBounds     (828, 246, 68, 84);
+        // 2. ANALOG CONSOLE EQ (MAIN) (x=210..696, y=108..458) — amplio al centro, 4 perillas Neve generosas!
+        eqOnBtn.setBounds        (224, 144, 76,  20);
+        eqTypeBox.setBounds      (326, 168, 254, 24);
+        eqHpfKnob.setBounds      (221, 218, 116, 174);
+        eqLowDualKnob.setBounds  (337, 218, 116, 174);
+        eqMidDualKnob.setBounds  (453, 218, 116, 174);
+        eqHighDualKnob.setBounds (569, 218, 116, 174);
 
-        // 4. ECHO CHAMBERS (918..1124, y=108..356)
-        chamberOnBtn.setBounds   (1048, 113, 66, 20);
-        chamberLbl.setBounds     (928,  136, 110, 11);
-        chamberBox.setBounds     (928,  148, 134, 21);
-        loadIRBtn.setBounds      (1066, 148, 48,  21);
-        chMixLbl.setBounds       (930,  178, 86,  11); chMixSlider.setBounds   (942,  190, 62, 68);
-        chDecayLbl.setBounds     (1026, 178, 92,  11); chDecaySlider.setBounds (1040, 190, 62, 68);
-        chPreLbl.setBounds       (930,  266, 86,  11); chPreSlider.setBounds   (942,  278, 62, 68);
-        chWidthLbl.setBounds     (1026, 266, 86,  11); chWidthSlider.setBounds (1040, 278, 62, 68);
+        // 3. COMPRESSOR (x=706..896, y=108..458) — grafito estriado, 2 perillas grandes apiladas
+        compOnBtn.setBounds      (718, 144, 80,  20);
+        parCompOnBtn.setBounds   (804, 144, 80,  20);
+        compBox.setBounds        (718, 172, 166, 23);
+        compThreshLbl.setBounds  (753, 214, 96,  12); compThreshSlider.setBounds (763, 228, 76, 88);
+        compMixLbl.setBounds     (753, 330, 96,  12); compMixSlider.setBounds    (763, 344, 76, 88);
 
-        // 5. MASTER (1132..1236, y=108..356)
-        outGainLbl.setBounds     (1140, 144, 88, 12); outGainSlider.setBounds (1146, 158, 76, 94);
-        monoCheckBtn.setBounds   (1140, 274, 88, 22);
-        ioLockBtn.setBounds      (1140, 302, 88, 22);
+        // 4. ECHO CHAMBERS (x=906..1096, y=108..458) — cobre estriado, 2 perillas grandes apiladas
+        chamberOnBtn.setBounds   (918, 144, 68,  20);
+        chamberBox.setBounds     (918, 172, 166, 23);
+        chMixLbl.setBounds       (953, 214, 96,  12); chMixSlider.setBounds      (963, 228, 76, 88);
+        chDecayLbl.setBounds     (945, 330, 112, 12); chDecaySlider.setBounds    (963, 344, 76, 88);
+
+        // 5. MASTER (x=1106..1236, y=108..458) — perilla grande OUTPUT + MONO e IN/OUT LOCK
+        outGainLbl.setBounds     (1127, 206, 88, 12); outGainSlider.setBounds    (1128, 220, 86, 100);
+        monoCheckBtn.setBounds   (1118, 370, 106, 22);
+        ioLockBtn.setBounds      (1118, 400, 106, 22);
         return;
     }
+
+    vocalModBtn.setButtonText ("VOCAL MIC MOD");
 
     if (isStage)
     {

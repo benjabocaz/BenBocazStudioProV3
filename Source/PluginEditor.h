@@ -519,7 +519,6 @@ private:
     void openSavePresetDialog();
     void openImportPackDialog();
     void updateAbButtonsUI();
-    void updateUndoRedoButtonsUI();
     void updateChamberDecayFormatting (int chamberIdx);
     void updateSoloButtonsUI();
     void syncUiPrefsFromState();
@@ -569,6 +568,7 @@ private:
     float pendingUiScale = 1.0f;
     bool  uiScaleDirty = false;
     bool  isSwitchingViewMode = false;
+    int   viewSwitchGraceTicks = 0;
     bool lastRoomOnUi = true;
     int lastRoomIdxUi = -1;
     bool lastVocalModOnUi = false;
@@ -586,8 +586,6 @@ private:
     int lastEqModelIdx = -1;
     int lastSourceForMonIdx = -1;
     int lastChamberTypeIdx = -1;
-    bool lastCanUndo = false;
-    bool lastCanRedo = false;
     int lastAbSlotUi = -1;
 
     struct PresetEntry
@@ -613,8 +611,6 @@ private:
     juce::TextButton abABtn    { "A" };
     juce::TextButton abBBtn    { "B" };
     juce::TextButton abCopyBtn { "A>B" };
-    MiniIconButton undoBtn { "Undo", MiniIconButton::IconType::Undo };
-    MiniIconButton redoBtn { "Redo", MiniIconButton::IconType::Redo };
     juce::ToggleButton monoCheckBtn { "MONO" };
     juce::ToggleButton ioLockBtn    { "IN/OUT LOCK" };
     juce::ToggleButton snapCenterBtn { "SNAP CENTER" };

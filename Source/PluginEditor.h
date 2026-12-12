@@ -564,6 +564,9 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser;
     EditorViewMode viewMode = EditorViewMode::Studio;
     float lastSavedUiScale = 1.0f;
+    float pendingUiScale = 1.0f;
+    bool  uiScaleDirty = false;
+    bool  isSwitchingViewMode = false;
     bool lastRoomOnUi = true;
     int lastRoomIdxUi = -1;
     bool lastVocalModOnUi = false;

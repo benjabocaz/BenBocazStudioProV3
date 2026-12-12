@@ -3331,10 +3331,6 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     canvasRoot.addAndMakeVisible (abBBtn);
     canvasRoot.addAndMakeVisible (abCopyBtn);
 
-    undoBtn.onClick = [this] { audioProcessor.performUndo(); updateUndoRedoButtonsUI(); };
-    redoBtn.onClick = [this] { audioProcessor.performRedo(); updateUndoRedoButtonsUI(); };
-    canvasRoot.addAndMakeVisible (undoBtn);
-    canvasRoot.addAndMakeVisible (redoBtn);
 
     const bool savedMono = static_cast<bool> (audioProcessor.apvts.state.getProperty ("monoCheck", false));
     monoCheckBtn.setToggleState (savedMono, juce::dontSendNotification);
@@ -3749,7 +3745,6 @@ BenBocazStudioProEditor::BenBocazStudioProEditor (BenBocazStudioProProcessor& p)
     updateModeVisuals (pMode != nullptr ? static_cast<int> (pMode->load (std::memory_order_relaxed)) : 1);
     updateChamberDecayFormatting (pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1);
     updateAbButtonsUI();
-    updateUndoRedoButtonsUI();
     updateViewModeButtonsUI();
     updateRackRoomStatusUI();
     lastStateRevision = audioProcessor.getStateRevision();
@@ -3812,13 +3807,18 @@ void BenBocazStudioProEditor::syncUiPrefsFromState()
     const int savedPreset = static_cast<int> (audioProcessor.apvts.state.getProperty ("currentPreset", 0));
     syncPresetBoxSelectionOnly (savedPresetPath, savedPreset);
     updateAbButtonsUI();
-    updateUndoRedoButtonsUI();
 }
 
 void BenBocazStudioProEditor::timerCallback()
 {
     if (! isShowing())
         return;
+
+    if (viewSwitchGraceTicks > 0)
+    {
+        if (--viewSwitchGraceTicks == 0)
+            resized();
+    }
 
     if (uiScaleDirty && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
     {
@@ -3892,9 +3892,6 @@ void BenBocazStudioProEditor::timerCallback()
     const int chNow = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1;
     if (chNow != lastChamberTypeIdx)
         updateChamberDecayFormatting (chNow);
-
-    if (audioProcessor.canUndo() != lastCanUndo || audioProcessor.canRedo() != lastCanRedo)
-        updateUndoRedoButtonsUI();
 
     if (audioProcessor.getActiveAbSlot() != lastAbSlotUi)
         updateAbButtonsUI();
@@ -4138,25 +4135,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
         setParam ("mic4X", x4); setParam ("mic4Y", y4); setParam ("mic4Gain", g4);
     };
 
-    auto setMicEq = [&] (int micNum, int typeIdx, float hpfHz,
-                         int lowF, float lowDb, int midF, float midDb, int highF, float highDb)
-    {
-        const juce::String pfx = "eqMic" + juce::String (micNum);
-        setParam (pfx + "On", 1.0f);
-        setParam (pfx + "Type", static_cast<float> (typeIdx));
-        setParam (pfx + "Hpf", hpfHz);
-        setParam (pfx + "LowFreq",  static_cast<float> (lowF));  setParam (pfx + "Low",  lowDb);
-        setParam (pfx + "MidFreq",  static_cast<float> (midF));  setParam (pfx + "Mid",  midDb);
-        setParam (pfx + "HighFreq", static_cast<float> (highF)); setParam (pfx + "High", highDb);
-    };
-
-    auto setFarEq = [&] (int typeIdx, float hpfHz,
-                         int lowF, float lowDb, int midF, float midDb, int highF, float highDb)
-    {
-        setMicEq (3, typeIdx, hpfHz, lowF, lowDb, midF, midDb, highF, highDb);
-        setMicEq (4, typeIdx, hpfHz, lowF, lowDb, midF, midDb, highF, highDb);
-    };
-
     audioProcessor.setSoloMask (0);
     updateSoloButtonsUI();
 
@@ -4220,9 +4198,9 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
     switch (idx)
     {
         // =====================================================================
-        // 01. DEFAULT — BLANK CANVAS (Room ON: 1:MAIN + Far L/R sutiles, EQ & Comp ON en 0 dB)
+        // 00. DEFAULT — BLANK CANVAS (Room ON: 1:MAIN + Far L/R sutiles, EQ & Comp ON en 0 dB)
         // =====================================================================
-        case 0: // 01. Default - Blank Canvas
+        case 0: // 00. Default - Blank Canvas
             setParam ("source", 0.0f); setParam ("room", 0.0f); setParam ("walls", 1.0f);
             setMics (0.0f, 0.16f, 1.00f, -0.32f, 0.54f, 0.00f, -0.58f, 0.76f, 0.18f, 0.58f, 0.76f, 0.18f);
             setParam ("eqOn", 1.0f); setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.0f);
@@ -4239,8 +4217,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.20f); setParam ("chamberDecay", 0.72f); setParam ("chamberPreDelay", 28.0f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.16f);
             setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.4f);
-            setMicEq (2, 3, 210.0f, 2, 0.0f, 0, -1.8f, 2, 1.2f);
-            setFarEq (1, 240.0f, 2, 0.0f, 2, -1.4f, 3, 2.0f);
             setParam ("compType", 1.0f); setParam ("compThresh", -19.0f); setParam ("compMix", 0.90f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4251,7 +4227,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.13f); setParam ("chamberDecay", 0.50f); setParam ("chamberPreDelay", 18.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.14f);
             setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.8f);
-            setMicEq (2, 3, 220.0f, 2, 0.0f, 0, -1.5f, 1, -1.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4274,7 +4249,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 0.0f); setParam ("chamberMix", 0.12f); setParam ("chamberDecay", 0.44f); setParam ("chamberPreDelay", 16.0f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 3.0f); setParam ("consoleDrive", 0.0f);
             setParam ("eqHpf", 95.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.5f);
-            setFarEq (3, 180.0f, 2, 0.0f, 3, -1.8f, 2, -1.5f);
             setParam ("compType", 1.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.65f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4285,7 +4259,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.24f); setParam ("chamberDecay", 0.74f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
             setParam ("eqHpf", 110.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -2.0f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.2f);
-            setFarEq (1, 260.0f, 2, 0.0f, 3, -2.0f, 4, 2.6f);
             setParam ("compType", 1.0f); setParam ("compThresh", -17.0f); setParam ("compMix", 0.70f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4307,8 +4280,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberWidth", 1.35f);
             setParam ("eqType", 3.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.12f);
             setParam ("eqHpf", 160.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 2.4f);
-            setMicEq (2, 3, 240.0f, 2, 0.0f, 2, -2.0f, 3, 1.8f);
-            setFarEq (1, 280.0f, 2, 0.0f, 2, -1.6f, 4, 2.4f);
             setParam ("compType", 1.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4331,7 +4302,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.18f); setParam ("chamberPreDelay", 24.0f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.22f);
             setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.2f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.6f);
-            setFarEq (1, 160.0f, 2, 0.0f, 1, -1.2f, 3, 1.8f);
             setParam ("compType", 2.0f); setParam ("compThresh", -15.0f); setParam ("compMix", 0.75f);
             break;
 
@@ -4342,7 +4312,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.28f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.18f);
             setParam ("eqHpf", 55.0f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.0f);
-            setFarEq (1, 180.0f, 2, 0.0f, 1, -1.5f, 4, 2.2f);
             setParam ("compType", 2.0f); setParam ("compThresh", -14.0f); setParam ("compMix", 0.60f);
             break;
 
@@ -4403,7 +4372,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.30f); setParam ("chamberDecay", 0.88f); setParam ("chamberPreDelay", 34.0f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.14f);
             setParam ("eqHpf", 48.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.4f); setParam ("eqHighFreq", 4.0f); setParam ("eqHigh", 2.0f);
-            setFarEq (1, 145.0f, 2, 0.0f, 1, -1.6f, 4, 2.2f);
             setParam ("compType", 2.0f); setParam ("compThresh", -13.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4416,8 +4384,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.10f, 1.04f, 0.0f, 0.46f, 0.36f, -0.78f, 0.72f, 0.26f, 0.78f, 0.72f, 0.26f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
             setParam ("eqHpf", 30.0f); setParam ("eqLowFreq", 2.0f); setParam ("eqLow", 2.4f); setParam ("eqMidFreq", 4.0f); setParam ("eqMid", 1.2f);
-            setMicEq (2, 3, 240.0f, 2, 0.0f, 2, 1.4f, 2, 1.0f);
-            setFarEq (3, 260.0f, 2, 0.0f, 2, 1.2f, 2, 1.5f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.75f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4480,7 +4446,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.06f, 0.12f, 0.98f, 0.0f, 0.52f, 0.44f, -0.68f, 0.80f, 0.24f, 0.68f, 0.80f, 0.24f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.36f);
             setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.8f);
-            setMicEq (2, 0, 140.0f, 2, 0.0f, 0, -1.6f, 1, -1.0f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.0f); setParam ("compMix", 0.80f);
             break;
 
@@ -4490,7 +4455,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.48f, 0.92f, 0.0f, 0.66f, 0.46f, -0.82f, 0.88f, 0.42f, 0.82f, 0.88f, 0.42f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.40f);
             setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 2.0f); setParam ("eqMid", 1.6f);
-            setFarEq (0, 160.0f, 2, 0.0f, 0, -2.0f, 0, 1.2f);
             setParam ("compType", 0.0f); setParam ("compThresh", -20.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.36f);
             break;
@@ -4529,7 +4493,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 1.0f); setParam ("chamberMix", 0.18f); setParam ("chamberWidth", 1.25f);
             setParam ("eqType", 0.0f); setParam ("eqTubeModel", 0.0f); setParam ("consoleDrive", 0.28f);
             setParam ("eqHpf", 80.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
-            setFarEq (3, 175.0f, 2, 0.0f, 0, -1.8f, 1, 1.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.0f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4541,7 +4504,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 3.0f); setParam ("chamberMix", 0.34f); setParam ("chamberDecay", 0.86f); setParam ("chamberWidth", 1.32f);
             setParam ("eqType", 1.0f); setParam ("eqTubeModel", 1.0f); setParam ("consoleDrive", 0.26f);
             setParam ("eqHpf", 85.0f); setParam ("eqMidFreq", 1.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 3.0f); setParam ("eqHigh", 1.8f);
-            setFarEq (1, 190.0f, 2, 0.0f, 2, -1.6f, 3, 2.2f);
             setParam ("compType", 1.0f); setParam ("compThresh", -16.5f); setParam ("compScFilter", 1.0f);
             break;
 
@@ -4554,8 +4516,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.20f, 0.95f, 0.0f, 0.52f, 0.48f, -0.74f, 0.82f, 0.38f, 0.74f, 0.82f, 0.38f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
             setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.2f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.8f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.4f);
-            setMicEq (2, 2, 110.0f, 1, 1.2f, 0, -2.0f, 1, -1.4f);
-            setFarEq (0, 125.0f, 1, 1.5f, 0, -2.2f, 0, -1.8f);
             setParam ("compType", 0.0f); setParam ("compThresh", -20.0f); setParam ("compMix", 0.85f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.40f);
             break;
@@ -4577,8 +4537,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setParam ("chamberOn", 1.0f); setParam ("chamberType", 2.0f); setParam ("chamberMix", 0.16f); setParam ("chamberDecay", 0.82f); setParam ("chamberPreDelay", 30.0f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.28f);
             setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 2.0f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -2.2f); setParam ("eqHighFreq", 2.0f); setParam ("eqHigh", 1.5f);
-            setMicEq (2, 0, 95.0f, 1, 1.8f, 0, -2.0f, 0, -1.6f);
-            setFarEq (0, 115.0f, 1, 2.2f, 0, -2.4f, 0, -2.0f);
             setParam ("compType", 0.0f); setParam ("compThresh", -21.0f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.48f);
             break;
@@ -4598,7 +4556,6 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
             setMics (0.0f, 0.14f, 0.98f, 0.0f, 0.56f, 0.56f, -0.78f, 0.84f, 0.46f, 0.78f, 0.84f, 0.46f);
             setParam ("eqType", 2.0f); setParam ("eqTubeModel", 2.0f); setParam ("consoleDrive", 0.24f);
             setParam ("eqLowFreq", 0.0f); setParam ("eqLow", 1.8f); setParam ("eqMidFreq", 0.0f); setParam ("eqMid", -1.6f);
-            setFarEq (3, 130.0f, 2, 0.0f, 0, -2.0f, 1, -1.5f);
             setParam ("compType", 0.0f); setParam ("compThresh", -18.5f); setParam ("compMix", 0.75f); setParam ("compScFilter", 1.0f);
             setParam ("parCompOn", 1.0f); setParam ("parCompRoute", 1.0f); setParam ("parCompAmt", 0.42f);
             break;
@@ -4654,93 +4611,108 @@ void BenBocazStudioProEditor::applyFactoryPreset (int idx)
 
 void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathOrEmpty, int selectFactoryIdx)
 {
-    static const juce::StringArray factoryNames {
-        "01. Default - Blank Canvas",
-        "02. Vocal - Studio A Lead Pro",
-        "03. Vocal - Studio B Intimate Dry",
-        "04. Vocal - Mod SM7B to Sony C-800G",
-        "05. Vocal - Tight Haas Doubler (L/R)",
-        "06. Vocal - Wide Chorus + Room Bloom",
-        "07. Vocal - El Rayo 76 Vocal Slam",
-        "08. Vocal - Backing Vocals Bus Spread",
-        "09. Creative - Vocal Thru Mono Guitar Cab",
-        "10. Synth - Analog Room Depth (Ensemble)",
-        "11. Synth - Pad Ceiling Fan Swirl (Drift)",
-        "12. Synth/Keys - Rhodes Leslie Fan (Fast)",
-        "13. Synth - Arpeggio Haas 3D Widener",
-        "14. Synth - Distance Phaser / Comb Room",
-        "15. Synth - Swedien Altec 604 Re-Mic",
-        "16. Synth - Swedien NS-10M Punch",
-        "17. Piano - Creative Fan Drift Chamber",
-        "18. Bass Synth - Sub Anchor + Wide Top",
-        "19. Bass Synth - Re-Amped Bass Cab Grit",
-        "20. Bass Synth - Club Wedge (Volcano)",
-        "21. Bass Guitar - Warm Motown (El Gringo NY)",
-        "22. Bass Guitar - Rock Growl & Wood",
-        "23. Guitar - On-Axis Cone Center (Bite)",
-        "24. Guitar - Off-Axis Edge (Smooth)",
-        "25. Guitar - Close + Room Blend (70s)",
-        "26. Guitar - Jimmy Page Distance (Volcano)",
-        "27. Guitar - Mono to Stereo Haas Wall",
-        "28. Guitar - Distance Comb / Hollow Phase",
-        "29. Guitar - Out-of-Phase Indie / Funk",
-        "30. Guitar Stereo - Dual Cab Studio Wall",
-        "31. Guitar Stereo - Shoegaze Fan Bloom",
-        "32. Drums - Studio A Room Punch",
-        "33. Drums - Studio B 70s Dead Booth",
-        "34. Drums - Volcano Bonham Epic Hall",
-        "35. Drums - Glyn Johns Asymmetric Kit",
-        "36. Drums - Transient-Safe Room Bloom",
-        "37. Creative - Drums Thru Mono Guitar Cab",
-        "38. Creative - Psych Fan Drum Room",
-        "39. Aux 100% Wet - Abbey Road Chamber 3"
+    struct FactoryDef
+    {
+        const char* category;
+        const char* name;
     };
+
+    static constexpr std::array<FactoryDef, 39> factoryDefs {{
+        { "",                "00. Default - Blank Canvas" },
+        { "Vocals",          "01. Vocal - Studio A Lead Pro" },
+        { "Vocals",          "02. Vocal - Studio B Intimate Dry" },
+        { "Vocals",          "03. Vocal - Mod SM7B to Sony C-800G" },
+        { "Vocals",          "04. Vocal - Tight Haas Doubler (L/R)" },
+        { "Vocals",          "05. Vocal - Wide Chorus + Room Bloom" },
+        { "Vocals",          "06. Vocal - El Rayo 76 Vocal Slam" },
+        { "Vocals",          "07. Vocal - Backing Vocals Bus Spread" },
+        { "Creative & Aux",  "08. Creative - Vocal Thru Mono Guitar Cab" },
+        { "Synths & Keys",   "09. Synth - Analog Room Depth (Ensemble)" },
+        { "Synths & Keys",   "10. Synth - Pad Ceiling Fan Swirl (Drift)" },
+        { "Synths & Keys",   "11. Synth/Keys - Rhodes Leslie Fan (Fast)" },
+        { "Synths & Keys",   "12. Synth - Arpeggio Haas 3D Widener" },
+        { "Synths & Keys",   "13. Synth - Distance Phaser / Comb Room" },
+        { "Synths & Keys",   "14. Synth - Swedien Altec 604 Re-Mic" },
+        { "Synths & Keys",   "15. Synth - Swedien NS-10M Punch" },
+        { "Synths & Keys",   "16. Piano - Creative Fan Drift Chamber" },
+        { "Bass",            "17. Bass Synth - Sub Anchor + Wide Top" },
+        { "Bass",            "18. Bass Synth - Re-Amped Bass Cab Grit" },
+        { "Bass",            "19. Bass Synth - Club Wedge (Volcano)" },
+        { "Bass",            "20. Bass Guitar - Warm Motown (El Gringo NY)" },
+        { "Bass",            "21. Bass Guitar - Rock Growl & Wood" },
+        { "Guitars",         "22. Guitar - On-Axis Cone Center (Bite)" },
+        { "Guitars",         "23. Guitar - Off-Axis Edge (Smooth)" },
+        { "Guitars",         "24. Guitar - Close + Room Blend (70s)" },
+        { "Guitars",         "25. Guitar - Jimmy Page Distance (Volcano)" },
+        { "Guitars",         "26. Guitar - Mono to Stereo Haas Wall" },
+        { "Guitars",         "27. Guitar - Distance Comb / Hollow Phase" },
+        { "Guitars",         "28. Guitar - Out-of-Phase Indie / Funk" },
+        { "Guitars",         "29. Guitar Stereo - Dual Cab Studio Wall" },
+        { "Guitars",         "30. Guitar Stereo - Shoegaze Fan Bloom" },
+        { "Drums",           "31. Drums - Studio A Room Punch" },
+        { "Drums",           "32. Drums - Studio B 70s Dead Booth" },
+        { "Drums",           "33. Drums - Volcano Bonham Epic Hall" },
+        { "Drums",           "34. Drums - Glyn Johns Asymmetric Kit" },
+        { "Drums",           "35. Drums - Transient-Safe Room Bloom" },
+        { "Creative & Aux",  "36. Creative - Drums Thru Mono Guitar Cab" },
+        { "Creative & Aux",  "37. Creative - Psych Fan Drum Room" },
+        { "Creative & Aux",  "38. Aux 100% Wet - Abbey Road Chamber 3" }
+    }};
 
     presetEntries.clear();
     presetBox.clear (juce::dontSendNotification);
 
-    presetBox.addSectionHeading ("FACTORY (39)");
-    for (int i = 0; i < factoryNames.size(); ++i)
+    auto* rootMenu = presetBox.getRootMenu();
+    if (rootMenu != nullptr)
     {
-        const int id = i + 1;
-        presetBox.addItem (factoryNames[i], id);
-        PresetEntry e;
-        e.menuId      = id;
-        e.isFactory   = true;
-        e.factoryIdx  = i;
-        e.bankName    = "Factory";
-        e.displayName = factoryNames[i];
-        presetEntries.push_back (e);
+        rootMenu->addItem (1, factoryDefs[0].name);
+        {
+            PresetEntry e;
+            e.menuId      = 1;
+            e.isFactory   = true;
+            e.factoryIdx  = 0;
+            e.bankName    = "Factory";
+            e.displayName = factoryDefs[0].name;
+            presetEntries.push_back (e);
+        }
+
+        rootMenu->addSeparator();
+        rootMenu->addSectionHeader ("FACTORY");
+
+        static constexpr std::array<const char*, 6> categories {
+            "Vocals", "Synths & Keys", "Bass", "Guitars", "Drums", "Creative & Aux"
+        };
+
+        for (const char* cat : categories)
+        {
+            juce::PopupMenu sub;
+            for (int i = 1; i < static_cast<int> (factoryDefs.size()); ++i)
+            {
+                const auto& def = factoryDefs[static_cast<size_t> (i)];
+                if (juce::String (def.category) != cat) continue;
+                const int id = i + 1;
+                sub.addItem (id, def.name);
+
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = true;
+                e.factoryIdx  = i;
+                e.bankName    = cat;
+                e.displayName = def.name;
+                presetEntries.push_back (e);
+            }
+            rootMenu->addSubMenu (cat, sub);
+        }
     }
 
     int nextId = 100;
     const auto rootDir = BenBocazStudioProProcessor::getPresetsRootFolder();
-    if (rootDir.isDirectory())
+    if (rootDir.isDirectory() && rootMenu != nullptr)
     {
-        // Presets sueltos en la raiz (si existen)
         juce::Array<juce::File> rootFiles;
         rootDir.findChildFiles (rootFiles, juce::File::findFiles, false, "*.shpreset;*.xml");
         rootFiles.sort();
-        if (! rootFiles.isEmpty())
-        {
-            presetBox.addSeparator();
-            presetBox.addSectionHeading ("CUSTOM");
-            for (const auto& f : rootFiles)
-            {
-                const int id = nextId++;
-                const auto name = f.getFileNameWithoutExtension();
-                presetBox.addItem (name, id);
-                PresetEntry e;
-                e.menuId      = id;
-                e.isFactory   = false;
-                e.bankName    = "Custom";
-                e.displayName = name;
-                e.file        = f;
-                presetEntries.push_back (e);
-            }
-        }
 
-        // Subcarpetas = Bancos / Packs (User primero, luego Packs alfabeticos)
         juce::Array<juce::File> bankDirs;
         rootDir.findChildFiles (bankDirs, juce::File::findDirectories, false);
         bankDirs.sort();
@@ -4753,6 +4725,37 @@ void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathO
             if (! d.getFileName().equalsIgnoreCase ("User"))
                 orderedDirs.push_back (d);
 
+        bool addedUserHeader = false;
+        auto ensureUserHeader = [&]
+        {
+            if (! addedUserHeader)
+            {
+                rootMenu->addSeparator();
+                rootMenu->addSectionHeader ("USER / PACKS");
+                addedUserHeader = true;
+            }
+        };
+
+        if (! rootFiles.isEmpty())
+        {
+            ensureUserHeader();
+            juce::PopupMenu customSub;
+            for (const auto& f : rootFiles)
+            {
+                const int id = nextId++;
+                const auto name = f.getFileNameWithoutExtension();
+                customSub.addItem (id, name);
+                PresetEntry e;
+                e.menuId      = id;
+                e.isFactory   = false;
+                e.bankName    = "Custom";
+                e.displayName = name;
+                e.file        = f;
+                presetEntries.push_back (e);
+            }
+            rootMenu->addSubMenu ("Custom", customSub);
+        }
+
         for (const auto& dir : orderedDirs)
         {
             juce::Array<juce::File> files;
@@ -4760,13 +4763,13 @@ void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathO
             files.sort();
             if (files.isEmpty()) continue;
 
-            presetBox.addSeparator();
-            presetBox.addSectionHeading (dir.getFileName().toUpperCase());
+            ensureUserHeader();
+            juce::PopupMenu bankSub;
             for (const auto& f : files)
             {
                 const int id = nextId++;
                 const auto name = f.getFileNameWithoutExtension();
-                presetBox.addItem ("[" + dir.getFileName() + "] " + name, id);
+                bankSub.addItem (id, name);
                 PresetEntry e;
                 e.menuId      = id;
                 e.isFactory   = false;
@@ -4775,6 +4778,7 @@ void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathO
                 e.file        = f;
                 presetEntries.push_back (e);
             }
+            rootMenu->addSubMenu (dir.getFileName(), bankSub);
         }
     }
 
@@ -4792,7 +4796,7 @@ void BenBocazStudioProEditor::rebuildPresetMenu (const juce::String& selectPathO
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < factoryNames.size())
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < static_cast<int> (factoryDefs.size()))
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
@@ -4821,7 +4825,7 @@ void BenBocazStudioProEditor::syncPresetBoxSelectionOnly (const juce::String& se
             }
         }
     }
-    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 40)
+    if (! matched && selectFactoryIdx >= 0 && selectFactoryIdx < 39)
         targetMenuId = selectFactoryIdx + 1;
 
     activePresetMenuId = targetMenuId;
@@ -4850,7 +4854,6 @@ void BenBocazStudioProEditor::selectPresetByMenuId (int menuId)
                 updateMonitorBoxForSource (finalSrc);
                 const int finalCh = pChamberType != nullptr ? static_cast<int> (pChamberType->load (std::memory_order_relaxed)) : 1;
                 updateChamberDecayFormatting (finalCh);
-                updateUndoRedoButtonsUI();
                 roomPad.invalidateStage();
             }
         }
@@ -5028,16 +5031,6 @@ void BenBocazStudioProEditor::updateAbButtonsUI()
     abCopyBtn.setButtonText (lastAbSlotUi == 0 ? "A>B" : "B>A");
 }
 
-void BenBocazStudioProEditor::updateUndoRedoButtonsUI()
-{
-    lastCanUndo = audioProcessor.canUndo();
-    lastCanRedo = audioProcessor.canRedo();
-    undoBtn.setEnabled (lastCanUndo);
-    redoBtn.setEnabled (lastCanRedo);
-    undoBtn.repaint();
-    redoBtn.repaint();
-}
-
 void BenBocazStudioProEditor::updateChamberDecayFormatting (int chamberIdx)
 {
     lastChamberTypeIdx = std::clamp (chamberIdx, 0, 4);
@@ -5166,19 +5159,23 @@ void BenBocazStudioProEditor::setViewMode (EditorViewMode nextMode)
     if (wasRack != isRack)
     {
         const juce::ScopedValueSetter<bool> switchGuard (isSwitchingViewMode, true);
+        viewSwitchGraceTicks = 5;
         const float sc = std::clamp (uiScaleDirty ? pendingUiScale : lastSavedUiScale, 0.75f, 1.35f);
+        const double aspect = 1260.0 / static_cast<double> (logH);
         const int targetW = static_cast<int> (std::round (1260.0f * sc));
-        const int targetH = static_cast<int> (std::round (static_cast<float> (logH) * sc));
+        const int targetH = static_cast<int> (std::round (static_cast<double> (targetW) / aspect));
+        const int minW = 945, maxW = 1701;
+        const int minH = static_cast<int> (std::floor (static_cast<double> (minW) / aspect));
+        const int maxH = static_cast<int> (std::ceil  (static_cast<double> (maxW) / aspect));
 
         canvasRoot.setTransform (juce::AffineTransform::scale (sc));
 
         if (auto* c = getConstrainer())
             c->setFixedAspectRatio (0.0);
-        setResizeLimits (945, static_cast<int> (std::round (logH * 0.75f)),
-                         1701, static_cast<int> (std::round (logH * 1.35f)));
+        setResizeLimits (minW, minH, maxW, maxH);
         setSize (targetW, targetH);
         if (auto* c = getConstrainer())
-            c->setFixedAspectRatio (1260.0 / static_cast<double> (logH));
+            c->setFixedAspectRatio (aspect);
     }
 
     repaint();
@@ -5204,13 +5201,21 @@ void BenBocazStudioProEditor::updateRackRoomStatusUI()
 
 void BenBocazStudioProEditor::resized()
 {
-    const float scaleX = static_cast<float> (getWidth()) / 1260.0f;
-    const float scale  = std::clamp (scaleX, 0.75f, 1.35f);
-    const float offX   = std::max (0.0f, (static_cast<float> (getWidth()) - 1260.0f * scale) * 0.5f);
-    // Anclado arriba (offY = 0) y escalado por ancho: cero salto/encogimiento mientras Logic ajusta la ventana AU!
-    canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, 0.0f));
+    // Reposiciona el ResizableCornerComponent nativo de JUCE en Rack (470px) y Studio/Stage (790px)!
+    juce::AudioProcessorEditor::resized();
 
-    if (! isSwitchingViewMode && std::abs (scale - pendingUiScale) > 0.003f)
+    const float logH   = (viewMode == EditorViewMode::Rack) ? 470.0f : 790.0f;
+    const float scaleX = static_cast<float> (getWidth())  / 1260.0f;
+    const float scaleY = static_cast<float> (getHeight()) / logH;
+
+    const bool inSwitch  = isSwitchingViewMode || (viewSwitchGraceTicks > 0);
+    const float rawScale = inSwitch ? scaleX : std::min (scaleX, scaleY);
+    const float scale    = std::clamp (rawScale, 0.75f, 1.35f);
+    const float offX     = std::max (0.0f, (static_cast<float> (getWidth())  - 1260.0f * scale) * 0.5f);
+    const float offY     = inSwitch ? 0.0f : std::max (0.0f, (static_cast<float> (getHeight()) - logH * scale) * 0.5f);
+    canvasRoot.setTransform (juce::AffineTransform::scale (scale).translated (offX, offY));
+
+    if (! inSwitch && std::abs (scale - pendingUiScale) > 0.003f)
     {
         pendingUiScale = scale;
         uiScaleDirty   = true;
@@ -5226,28 +5231,26 @@ void BenBocazStudioProEditor::layoutControls()
     vuMeter.setBounds       (812, 6,  312, 56);
     vuModeBtn.setBounds     (1134, 20, 94, 26);
 
-    presetLbl.setBounds     (26,  73, 48,  22);
-    prevPresetBtn.setBounds (76,  73, 22,  22);
-    presetBox.setBounds     (100, 73, 212, 22);
-    nextPresetBtn.setBounds (314, 73, 22,  22);
-    presetMenuBtn.setBounds (340, 73, 44,  22);
+    presetLbl.setBounds     (26,  73, 46,  22);
+    prevPresetBtn.setBounds (74,  73, 22,  22);
+    presetBox.setBounds     (98,  73, 216, 22);
+    nextPresetBtn.setBounds (316, 73, 22,  22);
+    presetMenuBtn.setBounds (342, 73, 44,  22);
 
-    abABtn.setBounds        (394, 73, 23,  22);
-    abBBtn.setBounds        (419, 73, 23,  22);
-    abCopyBtn.setBounds     (444, 73, 34,  22);
-    undoBtn.setBounds       (484, 73, 23,  22);
-    redoBtn.setBounds       (509, 73, 23,  22);
+    abABtn.setBounds        (402, 73, 24,  22);
+    abBBtn.setBounds        (428, 73, 24,  22);
+    abCopyBtn.setBounds     (454, 73, 36,  22);
 
-    snapCenterBtn.setBounds (546, 73, 104, 22);
-    link34Btn.setBounds     (656, 73, 82,  22);
-    centerSelBtn.setBounds  (744, 73, 92,  22);
-    rackRoomBtn.setBounds   (546, 73, 168, 22);
+    snapCenterBtn.setBounds (518, 73, 104, 22);
+    link34Btn.setBounds     (628, 73, 82,  22);
+    centerSelBtn.setBounds  (716, 73, 92,  22);
+    rackRoomBtn.setBounds   (518, 73, 196, 22);
 
-    hqModeBtn.setBounds     (890,  73, 130, 22);
-    tipsBtn.setBounds       (1026, 73, 66,  22);
-    viewRackBtn.setBounds   (1098, 73, 42,  22);
-    viewStudioBtn.setBounds (1142, 73, 48,  22);
-    viewStageBtn.setBounds  (1192, 73, 44,  22);
+    hqModeBtn.setBounds     (872,  73, 132, 22);
+    tipsBtn.setBounds       (1012, 73, 66,  22);
+    viewRackBtn.setBounds   (1086, 73, 44,  22);
+    viewStudioBtn.setBounds (1132, 73, 50,  22);
+    viewStageBtn.setBounds  (1184, 73, 48,  22);
 
     const bool isRack   = (viewMode == EditorViewMode::Rack);
     const bool isStage  = (viewMode == EditorViewMode::Stage);
